@@ -91,15 +91,46 @@ NyarchBars/
   FullHealthFade/         Full Health Fade core + EUI page + slash command
   ManaRegenFCT/           Mana Regen FCT core + EUI pages
   tests/                  Lua 5.1 mock tests
-  .github/workflows/      CI test and tag release workflow
+  .github/                CI/release workflows and release scripts
+  .pkgmeta                packager ignore manifest
 ```
+
+CI runs on pull requests and pushes to `main`: Lua 5.1 syntax checks, the full NyarchBars test suite, a no-upload BigWigs packager build and zip verification (TOC entries exist, every Lua file is listed in the TOC, the pack version and CurseForge project match, and no dev files ship). The verified zip is kept as a short-lived CI artifact. `.pkgmeta` lists what is kept out of the release zip.
 
 ### Releasing
 
-1. Update `## Version:` in `NyarchBars.toc` and `CHANGELOG.md`.
-2. Commit and tag `vX.Y.Z` matching the TOC version.
-3. Push the tag; the GitHub Actions workflow runs the tests, builds `dist/NyarchBars-X.Y.Z.zip` and publishes it to a GitHub Release.
+Commit and push the code you want to ship, then release from a clean `main` with:
+
+```bash
+./release.sh 1.0.2
+```
+
+`release.sh` requires `git`, Lua 5.1 (`lua5.1`), and an authenticated `gh` CLI. It checks that `main` is clean and synced with `origin`, verifies the version and GitHub setup, and then:
+
+1. Uses an existing `## x.y.z` section in `CHANGELOG.md`, or drafts one from commits since the previous release and opens it in your editor.
+2. Updates the version metadata in `NyarchBars.toc` and `EUI.lua` (`pack.VERSION`), then runs `tests/run-all.sh` locally with that version before committing.
+3. Commits the changelog and version metadata as `Release x.y.z`, then pushes `main`.
+4. Waits for CI on that commit. If CI fails, no tag is pushed; fix the issue, push, and rerun the same command.
+5. Creates and pushes the annotated `x.y.z` tag after CI passes.
+6. Watches the **Release** workflow and prints the GitHub and CurseForge URLs when it finishes.
+
+Preview without changing anything with `./release.sh 1.0.2 --dry-run`, or supply prewritten notes with `./release.sh 1.0.2 --notes-file notes.md`. The script only commits release metadata; uncommitted code is rejected and never included.
+
+The Release workflow checks that the tag is annotated, reachable from `main`, and documented in `CHANGELOG.md`. It stamps the version into the build workspace (the tag remains the version source of truth), preflights the package without uploading, and requires `CF_API_TOKEN`. One packager run then builds the zip, uploads it to CurseForge and the GitHub Release, and uses that version's `CHANGELOG.md` section as the release notes. A missing or rejected CurseForge token fails the release; the packager does not create a GitHub-only release by accident.
+
+`workflow_dispatch` can re-run the workflow against a tag. Use its `skip_curseforge` input only when CurseForge already accepted the file and the GitHub upload failed — otherwise a rerun uploads a duplicate CurseForge file.
+
+One-time GitHub setup:
+
+- Create an Actions environment named `release`. Restrict it to version tags, optionally require a reviewer, and add the CurseForge Author API token as its `CF_API_TOKEN` secret. Rotate the secret there when the token changes; never commit it.
+- Protect `main` and require the CI `Test and package` check before merging.
+- Restrict who can create or push version tags so only maintainers can start a release.
 
 ## Credits and licence
 
 GPL-3.0-or-later. See `LICENSE` and `CREDITS.md`. PoM Anchor's aura-container approach is adapted from PathPack; EllesmereUI's public frame names and plugin API are used as compatibility references. No EllesmereUI source code is copied or modified.
+
+## Links
+
+- CurseForge: https://www.curseforge.com/wow/addons/nyarchbars
+- GitHub: https://github.com/bookenjoyer67/NyarchBars

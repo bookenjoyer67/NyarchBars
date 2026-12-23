@@ -1,6 +1,14 @@
 # Changelog
 
-## 1.0.0 — 2026-12-22
+## 1.0.1
+
+- Added ActionHouse-style CI/CD: `ci.yml` runs Lua 5.1 syntax checks, the full NyarchBars test suite, version stamping for tag builds, a no-upload BigWigs packager build and zip verification.
+- Added `release.yml` to publish annotated version tags to both CurseForge and GitHub Releases through BigWigs packager, with `workflow_dispatch` / `skip_curseforge` recovery.
+- Added CurseForge project metadata to `NyarchBars.toc` (project `1896112`) and a `pack.VERSION` constant used by release stamping and package verification.
+- Added `prepare-release.sh`, `stamp-version.sh`, `verify-package.sh`, `.pkgmeta` and the `release.sh` helper.
+- Bumped the pack version to 1.0.1; 1.0.0 was the initial manual CurseForge upload.
+
+## 1.0.0
 
 - Initial **NyarchBars** release: one addon folder bundling PoM Anchor (0.1.15), Full Health Fade (1.0.0) and Mana Regen FCT (1.2.0).
 - Registers a single EllesmereUI plugin section **NyarchBars** with modules for PoM Anchor, Full Health Fade and Mana Regen FCT.

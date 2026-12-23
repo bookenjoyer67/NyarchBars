@@ -1,4 +1,9 @@
+*.bak
+*.tmp
+.DS_Store
+.release/
+.release-notes.md
+.release-pkgmeta.yaml
 dist/
 build/
 *.zip
-.DS_Store

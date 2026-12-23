@@ -1,0 +1,14 @@
+# BigWigs packager manifest for NyarchBars.
+# Everything not listed here ships inside NyarchBars-<version>.zip.
+ignore:
+  - .github
+  - .pkgmeta
+  - .gitignore
+  - tests
+  - dist
+  - .release
+  - install.sh
+  - package.sh
+  - release.sh
+  - .release-notes.md
+  - .release-pkgmeta.yaml

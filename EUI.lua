@@ -1,6 +1,7 @@
 -- NyarchBars - EllesmereUI plugin registration and pack-level slash command
 
 local _, pack = ...
+pack.VERSION = "1.0.1"
 
 local PLUGIN_ID = "NyarchBars"
 local registered = false
@@ -100,8 +101,8 @@ local function PrintStatus()
     local ok = registered and true or false
     if DEFAULT_CHAT_FRAME and DEFAULT_CHAT_FRAME.AddMessage then
         DEFAULT_CHAT_FRAME:AddMessage(
-            ("|cff40c8ffNyarchBars|r: EllesmereUI plugin %s (PoM Anchor, Full Health Fade, Mana Regen FCT).")
-            :format(ok and "registered" or "not available"))
+            ("|cff40c8ffNyarchBars %s|r: EllesmereUI plugin %s (PoM Anchor, Full Health Fade, Mana Regen FCT).")
+            :format(tostring(pack.VERSION or "?"), ok and "registered" or "not available"))
     end
 end
 
