@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.2
+
+- testing pipeline<!-- release.sh: Edit these release notes, save, and close the editor. -->
+
+
 ## 1.0.1
 
 - Added ActionHouse-style CI/CD: `ci.yml` runs Lua 5.1 syntax checks, the full NyarchBars test suite, version stamping for tag builds, a no-upload BigWigs packager build and zip verification.
