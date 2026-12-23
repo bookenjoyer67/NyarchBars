@@ -1,0 +1,26 @@
+## Interface: 16001
+## Title: NyarchBars
+## Notes: Priest toolkit and EllesmereUI plugin: PoM Anchor, Full Health Fade and Mana Regen FCT.
+## Author: Argus
+## Version: 1.0.0
+## X-License: GPL-3.0-or-later
+## SavedVariables: PomAnchorDB FullHealthFadeDB ManaRegenFCTDB
+## OptionalDeps: EllesmereUI, EllesmereUIRaidFrames, EllesmereUIUnitFrames
+
+PomAnchor/Core.lua
+PomAnchor/Spells.lua
+PomAnchor/Frames.lua
+PomAnchor/Overlay.lua
+PomAnchor/UI.lua
+PomAnchor/Diagnostics.lua
+PomAnchor/EUI.lua
+PomAnchor/RaidBadges.lua
+PomAnchor/Mirror.lua
+FullHealthFade/Core.lua
+FullHealthFade/Options.lua
+ManaRegenFCT/Core.lua
+ManaRegenFCT/Display.lua
+ManaRegenFCT/Sources.lua
+ManaRegenFCT/Regen.lua
+ManaRegenFCT/EUI.lua
+EUI.lua

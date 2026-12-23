@@ -1,0 +1,13 @@
+# Changelog
+
+## 1.0.0 — 2026-12-22
+
+- Initial **NyarchBars** release: one addon folder bundling PoM Anchor (0.1.15), Full Health Fade (1.0.0) and Mana Regen FCT (1.2.0).
+- Registers a single EllesmereUI plugin section **NyarchBars** with modules for PoM Anchor, Full Health Fade and Mana Regen FCT.
+- Added EllesmereUI settings pages for PoM Anchor (Raid Badges, Priest, Layout & Diagnostics) and Mana Regen FCT (General, Display, Layout), using EUI widgets and module reset handlers.
+- Moved Full Health Fade from its own EUI plugin registration into the shared NyarchBars section; `/fhf` opens its module page.
+- Added `/nyarchbars` (`/nb`) pack command; `/pom`, `/fhf` and `/mrfct` open their EUI pages when available while keeping all existing subcommands and standalone fallbacks.
+- Isolated each tool's private namespace (`PomAnchor`, `FullHealthFade`, `ManaRegenFCT`) so all files can load under one TOC without collisions; kept the legacy saved-variable globals.
+- Removed Mana Regen FCT's reads of EllesmereUI private `_ModuleNS` fields; anchor detection now uses public frame globals and the QoL power-FCT setting is read from the saved profile.
+- Updated PoM Anchor memory diagnostics to report the `NyarchBars` addon.
+- Added `install.sh` (legacy addon backup + SavedVariables migration), `package.sh`, GitHub Actions test/release workflow, and adapted/added Lua 5.1 test suites including pack-level EUI registration, page builders and slash routing checks.
