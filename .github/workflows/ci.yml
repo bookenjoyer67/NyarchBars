@@ -1,0 +1,76 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  verify:
+    name: Test and package
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+
+      - name: Install Lua 5.1
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y lua5.1
+
+      - name: Check Lua syntax
+        run: |
+          set -euo pipefail
+          mapfile -d '' files < <(find . \( -path ./.git -o -path ./.release \) -prune -o -name '*.lua' -print0)
+          luac5.1 -p "${files[@]}"
+
+      - name: NyarchBars test suite
+        run: bash tests/run-all.sh
+
+      - name: Stamp version for tag builds
+        if: github.ref_type == 'tag'
+        env:
+          VERSION: ${{ github.ref_name }}
+        run: bash .github/scripts/stamp-version.sh "$VERSION"
+
+      - name: Build addon package (no upload)
+        uses: BigWigsMods/packager@01e8631a69c69d7654c788d152630d5fed9e3812 # v2.7.0
+        with:
+          args: -d -n "{package-name}-{project-version}:{project-version}"
+
+      - name: Verify package contents
+        env:
+          EXPECTED_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          zips=(.release/*.zip)
+          if [[ ${#zips[@]} -ne 1 ]]; then
+            echo "Expected exactly one built zip in .release/, found ${#zips[@]}" >&2
+            exit 1
+          fi
+          bash .github/scripts/verify-package.sh "${zips[0]}" "$EXPECTED_VERSION"
+
+      - name: Upload package artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: addon-package-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .release/*.zip
+          if-no-files-found: error
+          retention-days: 7
+          include-hidden-files: true
