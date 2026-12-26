@@ -2,7 +2,7 @@
 ## Title: NyarchBars
 ## Notes: Priest toolkit and EllesmereUI plugin: PoM Anchor, Full Health Fade and Mana Regen FCT.
 ## Author: Argus
-## Version: 1.0.2
+## Version: 1.0.3
 ## X-License: GPL-3.0-or-later
 ## X-Curse-Project-ID: 1896112
 ## X-Website: https://www.curseforge.com/wow/addons/nyarchbars
