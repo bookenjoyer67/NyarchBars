@@ -96,19 +96,11 @@ end
 ---------------------------------------------------------------------------
 -- Badge style: used for every on-frame / PoM Board marker. Entirely click-through.
 ---------------------------------------------------------------------------
-function O.BuildBadge(container, b, idx, opts)
+local function buildBadgeVisuals(b, container, idx, opts)
+	if b.pomBuilt then return end
+	b.pomBuilt = true
 	ns.MarkOwned(b, "slot")
-	local S, GAP = O.BADGE, O.GAP
-	-- Aura groups (multiple other-priest PoMs) are positioned by the client's flow layout, but the
-	-- pooled group buttons have NO intrinsic size: initializeFrame must size them or every anchor
-	-- and texture renders at zero pixels. Single slots (own PoM, Mirror) are sized and anchored here.
-	if opts.group then
-		b:SetSize(S, S)
-	else
-		placeSlot(container, b, (idx - 1) * (S + GAP), 0, S, S)
-	end
-	O.MoveOff(b) -- markers never take a click, wheel or modifier from the frame underneath
-
+	local S = O.BADGE
 	local own = opts.kind == "own" or opts.kind == "mirror"
 	local accent = own and O.OWN_ACCENT or O.OTHER_ACCENT
 	local bg = own and O.OWN_BG or O.OTHER_BG
@@ -141,6 +133,38 @@ function O.BuildBadge(container, b, idx, opts)
 	function b.pomSetAccent(r, g, bl)
 		b.pomAccent = { r, g, bl }
 		setEdgeColor(b.pomEdges, r, g, bl, 1)
+	end
+end
+
+function O.BuildBadge(container, b, idx, opts)
+	local S, GAP = O.BADGE, O.GAP
+	-- Aura groups (multiple other-priest PoMs) are positioned by the client's flow layout, but the
+	-- pooled group buttons have NO intrinsic size: initializeFrame must size them or every anchor
+	-- and texture renders at zero pixels. Single slots (own PoM, Mirror) are sized and anchored here.
+	if opts.group then
+		b:SetSize(S, S)
+		ns.MarkOwned(b, "slotPool")
+	else
+		placeSlot(container, b, (idx - 1) * (S + GAP), 0, S, S)
+	end
+	O.MoveOff(b) -- markers never take a click, wheel or modifier from the frame underneath
+
+	if opts.lazy and opts.group then
+		-- Aura groups preallocate a batch of pool buttons and run initializeFrame for every
+		-- one, even when maxFrameCount allows only one or three to ever show. Keep unused pool
+		-- buttons as bare, click-through frames and build textures/cooldown/font only on Show.
+		local function ensureBuilt()
+			if not b.pomBuilt then buildBadgeVisuals(b, container, idx, opts) end
+		end
+		local hooked = false
+		if b.HookScript then
+			hooked = pcall(b.HookScript, b, "OnShow", ensureBuilt)
+		end
+		if not hooked and b.SetScript then
+			pcall(b.SetScript, b, "OnShow", ensureBuilt)
+		end
+	else
+		buildBadgeVisuals(b, container, idx, opts)
 	end
 end
 
@@ -412,10 +436,9 @@ function O.NewContainer(opts)
 		local function initSlot(button)
 			c.pomSlotsCreated = c.pomSlotsCreated + 1
 			local index = c.pomSlotsCreated
-			ns.MarkOwned(button, "slot")
 			c.pomButtons[index] = button
 			local buildOpts = opts
-			if c.pomMode == "group" then buildOpts = { kind = opts.kind, group = true } end
+			if c.pomMode == "group" then buildOpts = { kind = opts.kind, group = true, lazy = true } end
 			local fine, why = pcall(opts.buildSlot or O.BuildBadge, c, button, index, buildOpts)
 			if not fine then
 				ns.lastSlotError = tostring(why)
@@ -450,6 +473,10 @@ function O.NewContainer(opts)
 					layoutIndex = 1,
 				},
 			})
+			-- The options-table maxFrameCount is not reliably applied; cap the group explicitly.
+			if c.SetAuraGroupMaxFrameCount then
+				pcall(c.SetAuraGroupMaxFrameCount, c, c.pomGroupKey, slotCount)
+			end
 		else
 			-- A single aura slot renders one aura and is manually anchored inside the host.
 			local key = "pom1"

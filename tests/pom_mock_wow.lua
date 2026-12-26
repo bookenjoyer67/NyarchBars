@@ -70,7 +70,7 @@ end }
 local function newFrame(kind, name, parent, template)
 	local f = {
 		kind = kind or "Frame", name = name, parent = parent, template = template,
-		shown = true, children = {}, attrs = {}, scripts = {}, events = {}, points = {},
+		shown = true, children = {}, attrs = {}, scripts = {}, hooks = {}, events = {}, points = {},
 		_alpha = 1, _scale = 1, width = 0, height = 0, level = nil, strata = "MEDIUM",
 		mouse = (kind == "Button"), mouseMotion = true, clicks = {}, clicksRegistered = false,
 		left = nil, right = nil, top = nil, bottom = nil,
@@ -84,11 +84,27 @@ end
 
 function methods:SetScript(k, fn) self.scripts[k] = fn end
 function methods:GetScript(k) return self.scripts[k] end
+function methods:HookScript(k, fn)
+	self.hooks[k] = self.hooks[k] or {}
+	self.hooks[k][#self.hooks[k] + 1] = fn
+end
 function methods:RegisterEvent(e) self.events[e] = true end
 function methods:UnregisterEvent(e) self.events[e] = nil end
-function methods:Show() self.shown = true end
-function methods:Hide() self.shown = false end
-function methods:SetShown(v) self.shown = v and true or false end
+function methods:Show()
+	if self.shown then return end
+	self.shown = true
+	if self.scripts.OnShow then self.scripts.OnShow(self) end
+	for _, fn in ipairs(self.hooks.OnShow or {}) do fn(self) end
+end
+function methods:Hide()
+	if not self.shown then return end
+	self.shown = false
+	if self.scripts.OnHide then self.scripts.OnHide(self) end
+	for _, fn in ipairs(self.hooks.OnHide or {}) do fn(self) end
+end
+function methods:SetShown(v)
+	if v then self:Show() else self:Hide() end
+end
 function methods:IsShown() return self.shown end
 function methods:IsVisible()
 	local p = self
@@ -234,9 +250,15 @@ local function refreshContainer(c)
 				count = (T.ownPom[c.unit] and 1 or 0) + (T.otherPom[c.unit] or 0)
 			end
 		end
+		local cap = c.maxFrameCount
+		if cap and count > cap then count = cap end
 		for i, slot in ipairs(c.slots or {}) do
 			local shown = i <= count
-			if slot.button.shown ~= shown then slot.button.shown = shown end
+			if shown then
+				if not slot.button.shown then slot.button:Show() end
+			elseif slot.button.shown then
+				slot.button:Hide()
+			end
 		end
 	end
 end
@@ -267,6 +289,10 @@ local function makeAuraContainer(name, parent, template)
 		self.candidateFilters = self.candidateFilters or {}
 		self.candidateFilters[key] = f
 	end
+	function c:SetAuraGroupMaxFrameCount(key, n)
+		self.maxFrameCount = tonumber(n) or 0
+		refreshContainer(self)
+	end
 	function c:UpdateAllAuras() self.updated = (self.updated or 0) + 1; refreshContainer(self) end
 	function c:AddAuraSlot(key, filter, opts)
 		self.filter = filter
@@ -288,8 +314,10 @@ local function makeAuraContainer(name, parent, template)
 		self.isGroup = true
 		self.groupKey = key
 		self.groupOpts = opts
-		local n = tonumber(opts.maxFrameCount) or 1
-		for i = 1, n do
+		-- Real AuraContainers preallocate a batch of 10 pool frames up front and invoke
+		-- initializeFrame for every one, regardless of the requested maxFrameCount.
+		self.maxFrameCount = tonumber(opts.maxFrameCount) or 10
+		for i = 1, 10 do
 			local b = newFrame("Button", nil, self)
 			b.shown = false
 			b.slotKey = key

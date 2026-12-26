@@ -367,9 +367,14 @@ end
 local function ensureContainer(entry, unit, kind, host, slotCount)
 	local c = entry[kind]
 	if c and kind == "other" and c.pomSlotCount ~= slotCount then
-		O.RetireContainer(c)
-		entry[kind] = nil
-		c = nil
+		if c.pomMode == "group" and c.SetAuraGroupMaxFrameCount then
+			pcall(c.SetAuraGroupMaxFrameCount, c, c.pomGroupKey, slotCount)
+			c.pomSlotCount = slotCount
+		else
+			O.RetireContainer(c)
+			entry[kind] = nil
+			c = nil
+		end
 	end
 	if c then return c end
 	slotCount = slotCount or (kind == "own" and 1 or OTHER_SLOTS)
@@ -553,7 +558,7 @@ local function rebuild()
 		if c then
 			ocCreated = ocCreated + 1
 			if c.enabled then ocEnabled = ocEnabled + 1 end
-			ocSlots = ocSlots + #(c.pomButtons or {})
+			ocSlots = ocSlots + (c.pomSlotCount or #(c.pomButtons or {}))
 		end
 	end
 	state.last.otherFilter = otherFilter()
