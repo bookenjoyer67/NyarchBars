@@ -15,7 +15,7 @@ local function countContainers(ns)
 	for _, f in ipairs(T.frames) do
 		if f.kind == "AuraContainer" and f.pomKind then
 			if f.pomKind == "own" then own = own + 1; ownSlots = ownSlots + #f.slots
-			elseif f.pomKind == "other" then other = other + 1; otherSlots = otherSlots + #f.slots
+			elseif f.pomKind == "other" then other = other + 1; otherSlots = otherSlots + math.min(#f.slots, f.maxFrameCount or #f.slots)
 			elseif f.pomKind == "mirror" then mirror = mirror + 1; mirrorSlots = mirrorSlots + #f.slots end
 		end
 	end
@@ -82,8 +82,9 @@ local function allBadgeSlotsClickThrough()
 	local total, bad = 0, 0
 	for _, f in ipairs(T.frames) do
 		if f.kind == "AuraContainer" and (f.pomKind == "own" or f.pomKind == "other") then
-			for _, slot in ipairs(f.slots) do
-				local b = slot.button
+			local limit = math.min(#f.slots, f.maxFrameCount or #f.slots)
+			for i = 1, limit do
+				local b = f.slots[i].button
 				total = total + 1
 				if b.mouse or b.attrs.type or b.attrs.type1 or b.attrs.spell or b.attrs.spell1 or b.attrs.macrotext then
 					bad = bad + 1
@@ -155,13 +156,22 @@ if scenario == "priest" then
 	check(oc.groupOpts and oc.groupOpts.maxFrameCount == 3, "AuraGroup maxFrameCount is 3")
 	check(oc.filter == "HELPFUL|!PLAYER", "AuraGroup uses Cast By Others filter")
 	check(oc.candidateFilters and oc.candidateFilters.pomGroup ~= nil, "AuraGroup candidate filters updated by group key")
-	local sizedOK = #oc.slots == 3
+	local sizedOK = #oc.slots == 10
 	for _, slot in ipairs(oc.slots) do
-		if slot.button.width ~= 18 or slot.button.height ~= 18 then sizedOK = false end
+		if slot.button.width ~= 18 or slot.button.height ~= 18 or slot.button.mouse then sizedOK = false end
 	end
-	check(sizedOK, "every AuraGroup button is explicitly sized 18x18 in initializeFrame")
+	check(oc.maxFrameCount == 3, "AuraGroup is explicitly capped to 3 visible frames")
+	check(sizedOK, "all ten preallocated AuraGroup pool buttons are sized 18x18 and click-through")
 	check(oc.slots[1].button.shown == true and oc.slots[2].button.shown == true, "two stacked other-PoM badges shown")
 	check(oc.slots[3].button.shown == false, "third slot stays hidden with only two PoMs")
+	check(oc.slots[1].button.pomBuilt == true and oc.slots[2].button.pomBuilt == true,
+		"shown group buttons build their badge visuals on demand")
+	local lazyPool = true
+	for i = 3, 10 do
+		local b = oc.slots[i].button
+		if b.pomBuilt or b.pomBg or #b.children > 0 then lazyPool = false end
+	end
+	check(lazyPool, "unshown AuraGroup pool buttons allocate no textures, fonts or cooldowns")
 	check(oc.slots[1].button.mouse == false and oc.slots[2].button.mouse == false, "other-PoM badges take no mouse input")
 	T.setOtherPom("raid3", 0)
 
@@ -396,6 +406,17 @@ if scenario == "priest" then
 		if not (sp.tex and sp.tex.shown) then playingAgain = false end
 	end
 	check(playingAgain, "sparkle setting on shows sparkle textures and restores the driver")
+
+	section("Other-layer visible cap tracks priest count without rebuilding")
+	local ocCap = getContainer(ns, "other", "raid2")
+	T.units.raid5.class = "WARRIOR"
+	ns:Apply()
+	check(getContainer(ns, "other", "raid2") == ocCap and ocCap.maxFrameCount == 2,
+		"one fewer other priest lowers the group cap in place")
+	T.units.raid5.class = "PRIEST"
+	ns:Apply()
+	check(getContainer(ns, "other", "raid2") == ocCap and ocCap.maxFrameCount == 3,
+		"restoring the other priest raises the group cap in place without a new container")
 
 	section("Memory lifecycle and diagnostics")
 	local baseLive = liveContainerCount()
