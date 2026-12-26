@@ -207,12 +207,6 @@ local function updateOutline(entry, host, target)
 	local w, h = targetSize(target)
 	local unit = entry.unit
 	local c = entry.outline
-	-- The orbit path is baked into the star animation groups at creation. If the target frame changes
-	-- size, retire the old container and build a fresh outline with the new width/height.
-	if c and (math.abs((c.pomOutlineW or 0) - w) > 0.5 or math.abs((c.pomOutlineH or 0) - h) > 0.5) then
-		dropContainer(entry, "outline")
-		c = nil
-	end
 	if not c then
 		local ok, created, err = pcall(O.NewContainer, {
 			parent = host, unit = unit, kind = "outline", filter = "HELPFUL|PLAYER",
@@ -225,6 +219,9 @@ local function updateOutline(entry, host, target)
 		created.pomOutlineW, created.pomOutlineH = w, h
 		entry.outline = created
 		c = created
+	elseif math.abs((c.pomOutlineW or 0) - w) > 0.5 or math.abs((c.pomOutlineH or 0) - h) > 0.5 then
+		if O.ResizeOutline then O.ResizeOutline(c, w, h) end
+		c.pomOutlineW, c.pomOutlineH = w, h
 	end
 	c.pomSparkleWanted = sparkle
 	if not O.UpdateContainer(c, unit) then return false end
@@ -339,6 +336,27 @@ local function otherFilter()
 	return state.otherFilter or "HELPFUL|!PLAYER"
 end
 
+local function IsPetToken(unit)
+	return type(unit) == "string" and (unit == "pet"
+		or unit:match("^partypet%d+$") ~= nil or unit:match("^raidpet%d+$") ~= nil)
+end
+
+-- How many stacked other-PoM slots a unit actually needs: one per other priest in the
+-- group, clamped to the 1..3 slots the layout supports. Keeps a single slot when solo or
+-- when no other priest is present instead of allocating three badge slots per unit.
+local function otherSlotCount()
+	local n = 0
+	for _, unit in ipairs(ns.Frames.GetUnits()) do
+		if unit ~= "player" and not IsPetToken(unit) then
+			if ns.UnitClass(unit) == "PRIEST" then n = n + 1 end
+		end
+	end
+	-- Keep a probe container available for /pom othertest even when no other priest is present.
+	if n < 1 then n = state.otherFilter ~= nil and 1 or 0 end
+	if n > OTHER_SLOTS then n = OTHER_SLOTS end
+	return n
+end
+
 local function ensureTarget(target, unit)
 	local entry = state.targets[target]
 	if not entry then entry = {}; state.targets[target] = entry end
@@ -346,15 +364,21 @@ local function ensureTarget(target, unit)
 	return entry
 end
 
-local function ensureContainer(entry, unit, kind, host)
+local function ensureContainer(entry, unit, kind, host, slotCount)
 	local c = entry[kind]
+	if c and kind == "other" and c.pomSlotCount ~= slotCount then
+		O.RetireContainer(c)
+		entry[kind] = nil
+		c = nil
+	end
 	if c then return c end
+	slotCount = slotCount or (kind == "own" and 1 or OTHER_SLOTS)
 	local opts = {
 		parent = host,
 		unit = unit,
 		kind = kind,
 		filter = kind == "own" and "HELPFUL|PLAYER" or otherFilter(),
-		slotCount = kind == "own" and 1 or OTHER_SLOTS,
+		slotCount = slotCount,
 		buildSlot = O.BuildBadge,
 	}
 	local ok, created, err = pcall(O.NewContainer, opts)
@@ -364,12 +388,13 @@ local function ensureContainer(entry, unit, kind, host)
 		if ns.debug then ns.Print("Raid container setup failed (" .. kind .. "): " .. msg) end
 		return nil
 	end
+	created.pomSlotCount = slotCount
 	entry[kind] = created
 	return created
 end
 
-local function updateContainer(entry, unit, kind, host)
-	local c = ensureContainer(entry, unit, kind, host)
+local function updateContainer(entry, unit, kind, host, slotCount)
+	local c = ensureContainer(entry, unit, kind, host, slotCount)
 	if not c then return false end
 	if not O.UpdateContainer(c, unit) then
 		local msg = ns.lastContainerError or "container update failed"
@@ -462,6 +487,7 @@ local function rebuild()
 	local isPriest = ns.PlayerIsPriest()
 	local showOwn = isPriest and cfg.showOwn ~= false
 	local showOthers = cfg.showOthers ~= false
+	local otherSlots = otherSlotCount()
 
 	for _, t in ipairs(activeTargets) do
 		local target, unit, isCell = t.target, t.unit, t.isCell
@@ -486,11 +512,12 @@ local function rebuild()
 			clearOutline(entry)
 		end
 
-		-- other priests' PoMs (every class can view them)
-		if showOthers then
+		-- other priests' PoMs (every class can view them; skip all other-layer containers
+		-- when the group has no other priest, since no other-PoM aura can exist)
+		if showOthers and otherSlots > 0 then
 			local otherHost = ensureHost(entry, "other")
 			positionHost(otherHost, target, "other", isCell)
-			updateContainer(entry, unit, "other", otherHost)
+			updateContainer(entry, unit, "other", otherHost, otherSlots)
 		else
 			clearHost(entry.otherHost)
 			dropContainer(entry, "other")
@@ -530,6 +557,7 @@ local function rebuild()
 		end
 	end
 	state.last.otherFilter = otherFilter()
+	state.last.otherSlotCount = otherSlots
 	state.last.otherCreated, state.last.otherEnabled, state.last.otherSlots, state.last.otherUnits = ocCreated, ocEnabled, ocSlots, #activeTargets
 
 	state.last.summary = ("%d unit%s, %d on frames, %d on PoM Board; %s"):format(

@@ -120,15 +120,11 @@ end
 -- and never hold a value that references their key (safe in Lua 5.1).
 local states = {}
 local attached = setmetatable({}, { __mode = "k" })
-local glows = setmetatable({}, { __mode = "kv" })
+local ReleaseGlow
 
 local function DisconnectState(state)
     if not state then return end
-    local glow = state.glow
-    if glow then
-        state.glow = nil
-        if glow.Hide then glow:Hide() end
-    end
+    if state.glow and ReleaseGlow then ReleaseGlow(state) end
     state.frame = nil
     state.owner = nil
     state.models = nil
@@ -429,12 +425,9 @@ local function AnimateGlow(self)
     end
 end
 
-local function CreateGlow(button)
-    local glow = CreateFrame("Frame", nil, button, "BackdropTemplate")
-    glow:SetAllPoints(button)
-    glow._button = button
-    local level = button.GetFrameLevel and button:GetFrameLevel() or 1
-    glow:SetFrameLevel(level + 30)
+local function CreateGlow()
+    local glow = CreateFrame("Frame", nil, UIParent, "BackdropTemplate")
+    glow:Hide()
     if glow.SetIgnoreParentAlpha then
         glow:SetIgnoreParentAlpha(true)
     end
@@ -458,8 +451,44 @@ local function CreateGlow(button)
     end
 
     glow:SetScript("OnUpdate", AnimateGlow)
-    glow:Hide()
     return glow
+end
+
+-- Only the frame currently being cast on (plus alias frames for the same unit) needs a
+-- glow. Reuse a small pool instead of creating a hidden glow with six sparkles for every
+-- party/raid/pet button.
+local glowPool = {}
+local GLOW_POOL_LIMIT = 8
+
+local function AcquireGlow(state)
+    local button = state.frame
+    if not button then return nil end
+    local glow = table.remove(glowPool)
+    if not glow then glow = CreateGlow() end
+    glow._button = button
+    glow._startTime = GetTime and GetTime() or 0
+    glow:SetParent(button)
+    glow:ClearAllPoints()
+    glow:SetAllPoints(button)
+    local level = button.GetFrameLevel and button:GetFrameLevel() or 1
+    glow:SetFrameLevel(level + 30)
+    state.glow = glow
+    return glow
+end
+
+ReleaseGlow = function(state)
+    local glow = state and state.glow
+    if not glow then return end
+    state.glow = nil
+    if glow.Hide then glow:Hide() end
+    glow._button = nil
+    if glow.SetParent then glow:SetParent(UIParent) end
+    if #glowPool < GLOW_POOL_LIMIT then
+        glowPool[#glowPool + 1] = glow
+    elseif glow.SetParent then
+        -- Drop the Lua reference; the hidden frame is unparented and can be collected.
+        glow:SetParent(nil)
+    end
 end
 
 -- Backdrop descriptor tables are shared per edge size so restyling does not
@@ -503,7 +532,7 @@ end
 
 local function FindActiveButton(unit)
     for _, state in pairs(states) do
-        if state.glow and KindEnabled(state) and SameUnit(StateUnit(state), unit) then
+        if KindEnabled(state) and SameUnit(StateUnit(state), unit) then
             local frame = state.frame
             local shown = true
             if frame.IsShown then
@@ -533,6 +562,14 @@ local function IsPetButton(frame)
     return attrOk and IsPetUnitToken(unit)
 end
 
+-- GetChildren returns multiple values; pack its pcall result without allocating a closure on
+-- every periodic scan. The first element is the pcall success boolean and children follow.
+local function PackedChildren(frame)
+    local result = { pcall(frame.GetChildren, frame) }
+    if not result[1] then return nil end
+    return result
+end
+
 local function ScanModels(buttonState, seen)
     local root = buttonState.frame
     if not root then return end
@@ -540,9 +577,9 @@ local function ScanModels(buttonState, seen)
     local depthLimit = 8
     local function Walk(frame, depth)
         if depth > depthLimit then return end
-        local ok, children = pcall(function() return { frame:GetChildren() } end)
-        if not ok or type(children) ~= "table" then return end
-        for i = 1, #children do
+        local children = PackedChildren(frame)
+        if not children then return end
+        for i = 2, #children do
             local child = children[i]
             -- A party/raid button can contain a Beside Owner pet button. Models
             -- under that pet belong to the pet frame, so its own scan owns them.
@@ -613,14 +650,6 @@ local function AttachButton(button, kind, seen, rescanModels)
             end)
         end
 
-        local glow = glows[button]
-        if not glow then
-            glow = CreateGlow(button)
-            glows[button] = glow
-        end
-        state.glow = glow
-        StyleGlow(state)
-
         local alpha = PlainGetAlpha(button)
         if alpha ~= nil then
             state.mode = "set"
@@ -636,15 +665,6 @@ local function AttachButton(button, kind, seen, rescanModels)
             for _, modelState in pairs(state.models) do
                 modelState.kind = kind
             end
-        end
-        if not state.glow then
-            local glow = glows[button]
-            if not glow then
-                glow = CreateGlow(button)
-                glows[button] = glow
-            end
-            state.glow = glow
-            StyleGlow(state)
         end
     end
 
@@ -670,9 +690,9 @@ end
 local function ScanHeader(header, kind, maxButtons, seen, rescanModels)
     if not header then return end
 
-    local ok, children = pcall(function() return { header:GetChildren() } end)
-    if ok and type(children) == "table" then
-        for i = 1, #children do
+    local children = PackedChildren(header)
+    if children then
+        for i = 2, #children do
             local child = children[i]
             if IsButton(child) then
                 AddButton(child, kind, seen, rescanModels)
@@ -693,9 +713,9 @@ end
 -- hider), identified by their pet unit attribute.
 local function ScanPetButtonsUnder(root, seen, rescanModels)
     if not root then return end
-    local ok, children = pcall(function() return { root:GetChildren() } end)
-    if not ok or type(children) ~= "table" then return end
-    for i = 1, #children do
+    local children = PackedChildren(root)
+    if not children then return end
+    for i = 2, #children do
         local child = children[i]
         if IsPetButton(child) then
             AddButton(child, "pet", seen, rescanModels)
@@ -712,8 +732,12 @@ local function PruneStates(seen)
     end
 end
 
+local scanSeen = {}
+local scanOwnerRoots = {}
+
 local function Scan(rescanModels)
-    local seen = {}
+    local seen = scanSeen
+    for key in pairs(seen) do seen[key] = nil end
     ScanHeader(ERFPartyHeader, "party", 5, seen, rescanModels)
     AddButton(ERFPartySelfButton, "party", seen, rescanModels)
     AddButton(ERFPartyRaidSelfButton, "party", seen, rescanModels)
@@ -732,7 +756,8 @@ local function Scan(rescanModels)
         local ok, parent = pcall(partyHeader.GetParent, partyHeader)
         if ok then ScanPetButtonsUnder(parent, seen, rescanModels) end
     end
-    local ownerRoots = {}
+    local ownerRoots = scanOwnerRoots
+    for i = #ownerRoots, 1, -1 do ownerRoots[i] = nil end
     for _, state in pairs(states) do
         if state.kind == "party" or state.kind == "raid" then
             ownerRoots[#ownerRoots + 1] = state.frame
@@ -753,6 +778,8 @@ local function Scan(rescanModels)
     end
 
     PruneStates(seen)
+    for key in pairs(seen) do seen[key] = nil end
+    for i = #ownerRoots, 1, -1 do ownerRoots[i] = nil end
 
     if activeCastUnit and UpdateGlow then
         UpdateGlow()
@@ -777,7 +804,7 @@ end
 local function NameMatchUnits(name)
     local firstUnit, ambiguous = nil, false
     for _, state in pairs(states) do
-        if state.glow and KindEnabled(state) then
+        if KindEnabled(state) then
             local unit = StateUnit(state)
             if unit and UnitNameIs(unit, name) then
                 if not firstUnit then
@@ -793,7 +820,7 @@ end
 
 local function MatchUnitToken(candidate)
     for _, state in pairs(states) do
-        if state.glow and KindEnabled(state) then
+        if KindEnabled(state) then
             local unit = StateUnit(state)
             if unit and SameUnit(candidate, unit) then
                 return unit
@@ -866,17 +893,22 @@ end
 UpdateGlow = function()
     local active = db.enabled and db.castGlowEnabled and (activeCastName or activeCastUnit)
     for _, state in pairs(states) do
-        local glow = state.glow
-        if glow then
-            if active and KindEnabled(state) and StateMatchesCast(state) then
+        local shouldShow = active and KindEnabled(state) and StateMatchesCast(state)
+        if shouldShow then
+            local glow = state.glow
+            if not glow then
+                glow = AcquireGlow(state)
+                if glow then StyleGlow(state) end
+            end
+            if glow then
                 if not glow:IsShown() then
                     glow._startTime = GetTime and GetTime() or 0
                 end
                 glow:Show()
                 AnimateGlow(glow)
-            else
-                glow:Hide()
             end
+        elseif state.glow then
+            ReleaseGlow(state)
         end
     end
 end

@@ -292,7 +292,7 @@ local function makeSparkle(button, w, h, spec)
 	local sx, sy = perimeterPos(start, w, h)
 	if tex.SetPoint then pcall(tex.SetPoint, tex, "CENTER", button, "TOPLEFT", sx, -sy) end
 	return {
-		tex = tex, start = start, dir = spec.dir,
+		tex = tex, s = spec.s, start = start, dir = spec.dir,
 		dur = spec.dur, inDur = spec.inDur, outDur = spec.outDur,
 	}
 end
@@ -343,6 +343,26 @@ function O.BuildOutline(container, b, idx, opts)
 	b.pomSparkles = nil
 	b.pomSparkleOn = false
 	if startOn then applySparkles(b, true) end
+end
+
+-- Target frames can change size when the player resizes/repositions EllesmereUI raid frames
+-- or changes UI scale. Reuse the existing AuraContainer and just update the orbit dimensions
+-- instead of retiring and rebuilding the whole container and its textures.
+function O.ResizeOutline(c, w, h)
+	if not c or not c.pomButtons then return end
+	w = math.max(tonumber(w) or 0, 4)
+	h = math.max(tonumber(h) or 0, 4)
+	for _, b in ipairs(c.pomButtons) do
+		if b then
+			b.pomOrbitW, b.pomOrbitH = w, h
+			if b.pomSparkles then
+				for _, sp in ipairs(b.pomSparkles) do
+					sp.start = (sp.s or 0) * 2 * (w + h)
+				end
+				if b.pomSparkleOn then updateSparkles(b, 0) end
+			end
+		end
+	end
 end
 
 function O.SetOutlineSparkle(c, enabled)

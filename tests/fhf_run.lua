@@ -205,6 +205,22 @@ local function NewEnv()
         function frame:IsObjectType(t) return self._objectType == t end
         function frame:GetName() return self._name end
         function frame:GetParent() return self._parent end
+        function frame:SetParent(parent)
+            if self._parent then
+                local siblings = self._parent._children
+                for i, child in ipairs(siblings) do
+                    if child == self then table.remove(siblings, i) break end
+                end
+            end
+            self._parent = parent
+            if parent then
+                local found = false
+                for _, child in ipairs(parent._children) do
+                    if child == self then found = true break end
+                end
+                if not found then parent._children[#parent._children + 1] = self end
+            end
+        end
         function frame:GetChildren()
             return unpack(self._children, 1, #self._children)
         end
@@ -892,9 +908,13 @@ do
 
     local ns = LoadAddon(env)
     Login(env)
-    local g1, g2, gr = GlowOf(b1), GlowOf(b2), GlowOf(r1)
-    check(g1 and g2 and gr, "each party/raid button gets a cast-glow overlay")
-    check(g1._shown == false and g2._shown == false and gr._shown == false, "cast glow starts hidden")
+    check(GlowOf(b1) == nil and GlowOf(b2) == nil and GlowOf(r1) == nil,
+        "no cast-glow overlays are created before a cast")
+    env.testSpellTargetName = "Alice"
+    env.testEventFrame:Fire("UNIT_SPELLCAST_START", "player", "Cast-1")
+    local g1 = GlowOf(b1)
+    check(g1 and g1._shown == true, "casting on party1 by name creates and shows its glow")
+    check(GlowOf(b2) == nil and GlowOf(r1) == nil, "other frames stay unlit")
     check(g1._ignoreParentAlpha == true, "cast glow ignores the frame's 40% alpha")
     check(g1._frameLevel > b1._frameLevel, "cast glow sits above the button's frame level")
     check(#g1._textures == 6 and #g1._sparkles == 6,
@@ -910,11 +930,6 @@ do
     check(bd and bd.edgeSize == 16, "default border size maps to the native 16px Lightspark edge")
     check(bd and bd.insets and bd.insets.left == -4 and bd.insets.right == -4,
         "Lightspark border sits just outside the frame edges")
-
-    env.testSpellTargetName = "Alice"
-    env.testEventFrame:Fire("UNIT_SPELLCAST_START", "player", "Cast-1")
-    check(g1._shown == true, "casting on party1 by name shows its glow")
-    check(g2._shown == false and gr._shown == false, "other frames stay unlit")
     check(near(g1._backdropBorderColor.r, 1) and near(g1._backdropBorderColor.g, 0.82)
         and near(g1._backdropBorderColor.b, 0.25), "default glow color is applied")
 
@@ -985,13 +1000,15 @@ do
     env.testEventFrame:Fire("UNIT_SPELLCAST_STOP", "party1", "Cast-1")
     check(g1._shown == true, "another unit's stop event does not clear the glow")
     env.testEventFrame:Fire("UNIT_SPELLCAST_STOP", "player", "Cast-1")
-    check(g1._shown == false, "player cast stop hides the Lightspark border")
+    check(g1._shown == false and GlowOf(b1) == nil, "player cast stop hides and releases the Lightspark border")
 
-    -- The next cast targets the other button.
+    -- The next cast targets the other button and reuses the pooled glow.
     env.testSpellTargetName = "Bob"
     env.testEventFrame:Fire("UNIT_SPELLCAST_START", "player", "Cast-1b")
-    check(g2._shown == true and g1._shown == false,
+    local g2 = GlowOf(b2)
+    check(g2 and g2._shown == true and GlowOf(b1) == nil,
         "next cast shows the Lightspark border on the new target")
+    check(g2 == g1, "the cast glow frame is reused from the pool")
     env.testEventFrame:Fire("UNIT_SPELLCAST_STOP", "player", "Cast-1b")
 end
 
@@ -1014,25 +1031,26 @@ do
 
     local ns = LoadAddon(env)
     Login(env)
-    local g1, g2, gr = GlowOf(b1), GlowOf(b2), GlowOf(r1)
 
     -- Secret/unreadable target name falls back to mouseover (e.g. click-cast).
     env.testSpellTargetName = env.UnitHealthPercent("party1", false, { Evaluate = function() return 0 end })
     env.testAliases.mouseover = "party2"
     env.testUnits.mouseover = true
     env.testEventFrame:Fire("UNIT_SPELLCAST_START", "player", "Cast-2")
-    check(g2._shown == true and g1._shown == false and gr._shown == false,
+    local g2 = GlowOf(b2)
+    check(g2 and g2._shown == true and GlowOf(b1) == nil and GlowOf(r1) == nil,
         "secret target name falls back to mouseover party member")
     env.testEventFrame:Fire("UNIT_SPELLCAST_FAILED", "player", "Cast-2")
-    check(g2._shown == false, "failed cast hides the glow")
+    check(g2._shown == false and GlowOf(b2) == nil, "failed cast hides the glow")
 
     -- Mouseover macro on a raid member (target name secret in combat).
     env.testSpellTargetName = env.UnitHealthPercent("party1", false, { Evaluate = function() return 0 end })
     env.testAliases.mouseover = "raid1"
     env.testEventFrame:Fire("UNIT_SPELLCAST_START", "player", "Cast-3")
-    check(gr._shown == true, "mouseover fallback works for raid frames")
+    local gr = GlowOf(r1)
+    check(gr and gr._shown == true, "mouseover fallback works for raid frames")
     env.testEventFrame:Fire("UNIT_SPELLCAST_INTERRUPTED", "player", "Cast-3")
-    check(gr._shown == false, "interrupted cast hides the glow")
+    check(gr._shown == false and GlowOf(r1) == nil, "interrupted cast hides the glow")
 
     -- Normal target when there is no mouseover.
     env.testUnits.mouseover = nil
@@ -1040,7 +1058,8 @@ do
     env.testAliases.target = "party2"
     env.testUnits.target = true
     env.testEventFrame:Fire("UNIT_SPELLCAST_START", "player", "Cast-4")
-    check(g2._shown == true, "target fallback works without mouseover")
+    g2 = GlowOf(b2)
+    check(g2 and g2._shown == true, "target fallback works without mouseover")
     env.testEventFrame:Fire("UNIT_SPELLCAST_STOP", "player", "Cast-4")
 
     -- A normal spell with no unit target (for example a ground-targeted spell)
@@ -1049,7 +1068,7 @@ do
     env.testAliases.mouseover = "party2"
     env.testUnits.mouseover = true
     env.testEventFrame:Fire("UNIT_SPELLCAST_START", "player", "Cast-4b")
-    check(g2._shown == false, "ground-targeted cast with no unit target shows no glow")
+    check(GlowOf(b2) == nil, "ground-targeted cast with no unit target shows no glow")
     env.testEventFrame:Fire("UNIT_SPELLCAST_STOP", "player", "Cast-4b")
     env.testUnits.mouseover = nil
     env.testAliases.mouseover = nil
@@ -1059,16 +1078,18 @@ do
     env.testSpellTargetName = "Alice"
     env.testAliases.target = "raid1"
     env.testEventFrame:Fire("UNIT_SPELLCAST_CHANNEL_START", "player", "Cast-5")
-    check(gr._shown == true and g1._shown == false,
+    gr = GlowOf(r1)
+    check(gr and gr._shown == true and GlowOf(b1) == nil,
         "channel start uses target instead of stale cast target name")
     env.testEventFrame:Fire("UNIT_SPELLCAST_CHANNEL_STOP", "player", "Cast-5")
-    check(gr._shown == false, "channel stop hides the glow")
+    check(gr._shown == false and GlowOf(r1) == nil, "channel stop hides the glow")
 
     -- Empowered casts behave like channels.
     env.testEventFrame:Fire("UNIT_SPELLCAST_EMPOWER_START", "player", "Cast-6")
-    check(gr._shown == true, "empowered cast shows target glow")
+    gr = GlowOf(r1)
+    check(gr and gr._shown == true, "empowered cast shows target glow")
     env.testEventFrame:Fire("UNIT_SPELLCAST_EMPOWER_STOP", "player", "Cast-6")
-    check(gr._shown == false, "empower stop hides the glow")
+    check(gr._shown == false and GlowOf(r1) == nil, "empower stop hides the glow")
 
     -- A readable target name that is not a party/raid member must not guess from
     -- mouseover or target (for example an enemy spell with a party frame hovered).
@@ -1076,14 +1097,14 @@ do
     env.testAliases.mouseover = "party2"
     env.testUnits.mouseover = true
     env.testEventFrame:Fire("UNIT_SPELLCAST_START", "player", "Cast-7")
-    check(g1._shown == false and g2._shown == false and gr._shown == false,
+    check(GlowOf(b1) == nil and GlowOf(b2) == nil and GlowOf(r1) == nil,
         "cast on a non-party/raid target shows no glow")
     env.testEventFrame:Fire("UNIT_SPELLCAST_STOP", "player", "Cast-7")
 
     -- Other units' casts are ignored.
     env.testSpellTargetName = "Alice"
     env.testEventFrame:Fire("UNIT_SPELLCAST_START", "party2", "Cast-8")
-    check(g1._shown == false, "casts by other units do not trigger the glow")
+    check(GlowOf(b1) == nil, "casts by other units do not trigger the glow")
 end
 
 ---------------------------------------------------------------------------
@@ -1101,20 +1122,21 @@ do
 
     local ns = LoadAddon(env)
     Login(env)
-    local g1, g2 = GlowOf(b1), GlowOf(b2)
 
     env.testSpellTargetName = "Alice"
     env.testEventFrame:Fire("UNIT_SPELLCAST_START", "player", "Cast-10")
-    check(g1._shown == true, "glow active before settings changes")
+    local g1 = GlowOf(b1)
+    check(g1 and g1._shown == true, "glow active before settings changes")
 
     -- Disable cast glow only: fade behavior stays, glow hides and comes back.
     ns.db.castGlowEnabled = false
     ns.Refresh()
-    check(g1._shown == false, "disabling cast glow hides the Lightspark border")
+    check(g1._shown == false and GlowOf(b1) == nil, "disabling cast glow hides the Lightspark border")
     check(near(b1._alpha, 0.4), "disabling cast glow does not disable the full-health fade")
     ns.db.castGlowEnabled = true
     ns.Refresh()
-    check(g1._shown == true, "re-enabling cast glow restores the active border")
+    g1 = GlowOf(b1)
+    check(g1 and g1._shown == true, "re-enabling cast glow restores the active border")
 
     -- Color and border size update live.
     ns.db.glowR, ns.db.glowG, ns.db.glowB, ns.db.glowSize = 0, 1, 0.5, 6
@@ -1133,17 +1155,18 @@ do
     -- Roster reassignment (button units swap) moves the glow to the new button.
     b1:SetAttribute("unit", "party2")
     b2:SetAttribute("unit", "party1")
-    check(g1._shown == false, "old button loses the glow after reassignment")
-    check(g2._shown == true, "button now holding the cast target gains the glow")
+    check(GlowOf(b1) == nil, "old button loses the glow after reassignment")
+    local g2 = GlowOf(b2)
+    check(g2 and g2._shown == true, "button now holding the cast target gains the glow")
 
     -- Master disable hides the glow; stop clears state.
     ns.db.enabled = false
     ns.Refresh()
-    check(g2._shown == false, "master disable hides the cast glow")
+    check(g2._shown == false and GlowOf(b2) == nil, "master disable hides the cast glow")
     ns.db.enabled = true
     ns.Refresh()
     env.testEventFrame:Fire("UNIT_SPELLCAST_STOP", "player", "Cast-10")
-    check(g2._shown == false, "cast stop after re-enable clears the glow")
+    check(GlowOf(b2) == nil, "cast stop after re-enable clears the glow")
 end
 
 ---------------------------------------------------------------------------
@@ -1162,25 +1185,26 @@ do
 
     local ns = LoadAddon(env)
     Login(env)
-    local playerGlow = GlowOf(player)
-    check(playerGlow ~= nil, "EUI player frame is discovered for the cast effect")
+    check(GlowOf(player) == nil, "no player-frame glow exists before a cast")
     player:SetAlpha(1)
     check(near(player._alpha, 1), "full-health fade does not apply to the player frame")
 
     env.testSpellTargetName = "Me"
     env.testEventFrame:Fire("UNIT_SPELLCAST_START", "player", "Cast-Self")
-    check(playerGlow._shown == true, "self-cast shows the cast glow on the player frame")
+    local playerGlow = GlowOf(player)
+    check(playerGlow and playerGlow._shown == true, "self-cast shows the cast glow on the player frame")
     env.testEventFrame:Fire("UNIT_SPELLCAST_STOP", "player", "Cast-Self")
-    check(playerGlow._shown == false, "self-cast stop hides the effect")
+    check(playerGlow._shown == false and GlowOf(player) == nil, "self-cast stop hides the effect")
 
     -- /fhf preview shows the Lightspark border on the player frame for 4 seconds.
     env.testAfterCallbacks = {}
     env.SlashCmdList.FULLHEALTHFADE("preview")
-    check(playerGlow._shown == true, "/fhf preview shows the cast effect on the player frame")
+    playerGlow = GlowOf(player)
+    check(playerGlow and playerGlow._shown == true, "/fhf preview shows the cast effect on the player frame")
     check(env.testAfterCallbacks[1] and env.testAfterCallbacks[1].delay == 4,
         "preview schedules a 4-second timeout")
     env.testRunAfter()
-    check(playerGlow._shown == false, "preview timeout hides the effect")
+    check(playerGlow._shown == false and GlowOf(player) == nil, "preview timeout hides the effect")
 
     -- A real cast started during preview cancels the preview timeout instead of being cleared by it.
     env.testAfterCallbacks = {}
@@ -1188,7 +1212,8 @@ do
     env.testSpellTargetName = "Me"
     env.testEventFrame:Fire("UNIT_SPELLCAST_START", "player", "Cast-Self-Preview")
     env.testRunAfter()
-    check(playerGlow._shown == true,
+    playerGlow = GlowOf(player)
+    check(playerGlow and playerGlow._shown == true,
         "stale preview timeout cannot clear a real cast started during preview")
     env.testEventFrame:Fire("UNIT_SPELLCAST_STOP", "player", "Cast-Self-Preview")
 
@@ -1196,7 +1221,7 @@ do
     ns.Refresh()
     env.testSpellTargetName = "Me"
     env.testEventFrame:Fire("UNIT_SPELLCAST_START", "player", "Cast-Self-2")
-    check(playerGlow._shown == false, "disabling Player Frame (Testing) removes the player-frame cast effect")
+    check(GlowOf(player) == nil, "disabling Player Frame (Testing) removes the player-frame cast effect")
     env.testEventFrame:Fire("UNIT_SPELLCAST_STOP", "player", "Cast-Self-2")
 end
 
@@ -1316,23 +1341,26 @@ do
     check(near(b._alpha, 0.4) and near(model._alpha, 0.4),
         "recreation precondition: button and model are faded")
 
+    env.testNames.party1 = "Alice"
+    env.testSpellTargetName = "Alice"
+    env.testEventFrame:Fire("UNIT_SPELLCAST_START", "player", "Cast-Prune")
     local glow = GlowOf(b)
-    check(glow ~= nil, "recreation precondition: glow exists")
+    check(glow ~= nil, "recreation precondition: active cast glow exists")
     local weakB = setmetatable({ b }, { __mode = "v" })
     local weakModel = setmetatable({ model }, { __mode = "v" })
-    local weakGlow = setmetatable({ glow }, { __mode = "v" })
 
     -- EUI discards the old button and its 3D portrait.
     RemoveFromHeader(partyHeader, b)
     ForgetTree(env, b)
-    b, model, glow = nil, nil, nil
+    b, model = nil, nil
 
     env.testTicker()
     collectgarbage("collect")
     collectgarbage("collect")
     check(weakB[1] == nil, "discarded button is collected after scan prunes its state")
     check(weakModel[1] == nil, "discarded 3D model is collected after scan prunes its state")
-    check(weakGlow[1] == nil, "discarded button's glow frame is collected")
+    check(glow._shown == false, "discarded button's glow is hidden and returned to the pool")
+    env.testEventFrame:Fire("UNIT_SPELLCAST_STOP", "player", "Cast-Prune")
     check(partyHeader[1] == nil, "recreation precondition: header is empty")
 end
 
@@ -1383,8 +1411,11 @@ do
     env.testUnitSet("raid1", 100, 100)
     local ns = LoadAddon(env)
     Login(env)
+    env.testNames.party1 = "Alice"
+    env.testSpellTargetName = "Alice"
+    env.testEventFrame:Fire("UNIT_SPELLCAST_START", "player", "Cast-Steady")
     local glow = GlowOf(b)
-    check(glow ~= nil, "glow exists before steady-state scans")
+    check(glow ~= nil, "active glow exists before steady-state scans")
     local framesBefore = #env.testFrames
     local backdropSets = glow._backdropSets
     local backdropRef = glow._backdrop
@@ -1395,6 +1426,7 @@ do
     check(#env.testFrames == framesBefore, "steady-state scans create no new frames or textures")
     check(glow._backdropSets == backdropSets, "steady-state scans do not restyle glows")
     check(glow._backdrop == backdropRef, "glow backdrop table is reused")
+    env.testEventFrame:Fire("UNIT_SPELLCAST_STOP", "player", "Cast-Steady")
 end
 
 ---------------------------------------------------------------------------
@@ -1407,8 +1439,11 @@ do
     env.testUnitSet("party1", 100, 100)
     local ns = LoadAddon(env)
     Login(env)
+    env.testNames.party1 = "Alice"
+    env.testSpellTargetName = "Alice"
+    env.testEventFrame:Fire("UNIT_SPELLCAST_START", "player", "Cast-Reattach")
     local glow = GlowOf(b)
-    check(glow ~= nil, "reattach precondition: glow exists")
+    check(glow ~= nil, "reattach precondition: active glow exists")
 
     -- Temporarily absent from the header: pruned, but the frame stays alive.
     for k, v in pairs(partyHeader) do
@@ -1430,12 +1465,13 @@ do
     for _, child in ipairs(b._children) do
         if child._scripts and child._scripts.OnUpdate then glowCount = glowCount + 1 end
     end
-    check(glowCount == 1 and GlowOf(b) == glow, "reattached frame reuses its single glow frame")
+    check(glowCount == 1 and GlowOf(b) == glow, "reattached frame reacquires the pooled glow frame")
     local writesAfterReattach = #b.alphaWrites
     b:SetAlpha(1)
     check(near(b._alpha, 0.4), "reattached frame still applies the health fade")
     FireHealth(env, "party1")
     check(#b.alphaWrites > writesAfterReattach, "reattached frame resumes health updates")
+    env.testEventFrame:Fire("UNIT_SPELLCAST_STOP", "player", "Cast-Reattach")
 end
 
 ---------------------------------------------------------------------------
@@ -1458,29 +1494,30 @@ do
 
     local ns = LoadAddon(env)
     Login(env)
-    local playerGlow = GlowOf(player)
-    local partyGlow = GlowOf(partySelf)
-    local raidGlow = GlowOf(raidSelf)
-    check(playerGlow ~= nil and partyGlow ~= nil and raidGlow ~= nil,
-        "player, party self and raid self frames all have glows")
+    check(GlowOf(player) == nil and GlowOf(partySelf) == nil and GlowOf(raidSelf) == nil,
+        "no self-cast glows are created before a cast")
 
     -- Readable self target name: every frame for the player glows, including
     -- frames whose unit attribute is a raid token alias.
     env.testSpellTargetName = "Me"
     env.testEventFrame:Fire("UNIT_SPELLCAST_START", "player", "Cast-Self-Alias")
-    check(playerGlow._shown == true, "self cast glows the dedicated player frame")
-    check(partyGlow._shown == true, "self cast glows the alias-bound party frame")
-    check(raidGlow._shown == true, "self cast glows the alias-bound raid frame")
+    local playerGlow = GlowOf(player)
+    local partyGlow = GlowOf(partySelf)
+    local raidGlow = GlowOf(raidSelf)
+    check(playerGlow and playerGlow._shown == true, "self cast glows the dedicated player frame")
+    check(partyGlow and partyGlow._shown == true, "self cast glows the alias-bound party frame")
+    check(raidGlow and raidGlow._shown == true, "self cast glows the alias-bound raid frame")
     env.testEventFrame:Fire("UNIT_SPELLCAST_STOP", "player", "Cast-Self-Alias")
-    check(playerGlow._shown == false and partyGlow._shown == false and raidGlow._shown == false,
-        "cast stop hides all self glows")
+    check(playerGlow._shown == false and partyGlow._shown == false and raidGlow._shown == false
+        and GlowOf(player) == nil and GlowOf(partySelf) == nil and GlowOf(raidSelf) == nil,
+        "cast stop hides and releases all self glows")
 
     -- Secret target name falls back to mouseover; alias frames still match.
     env.testSpellTargetName = env.UnitHealthPercent("player", false, { Evaluate = function() return 0 end })
     env.testAliases.mouseover = "player"
     env.testUnits.mouseover = true
     env.testEventFrame:Fire("UNIT_SPELLCAST_START", "player", "Cast-Self-Mouse")
-    check(playerGlow._shown == true and partyGlow._shown == true and raidGlow._shown == true,
+    check(GlowOf(player) ~= nil and GlowOf(partySelf) ~= nil and GlowOf(raidSelf) ~= nil,
         "mouseover fallback glows every frame aliasing the player")
     env.testEventFrame:Fire("UNIT_SPELLCAST_STOP", "player", "Cast-Self-Mouse")
     env.testUnits.mouseover = nil
@@ -1521,10 +1558,10 @@ do
 
     local ns = LoadAddon(env)
     Login(env)
-    check(GlowOf(p1) ~= nil and GlowOf(p2) ~= nil, "ERFPetHeader pet buttons are discovered")
-    check(GlowOf(ownPet) ~= nil, "EUI's own pet unit frame is discovered")
-    check(GlowOf(selfPet) ~= nil, "self-pet button beside the party hider is discovered")
-    check(GlowOf(ownerPet) ~= nil, "Beside Owner pet nested in a party button is discovered")
+    check(GlowOf(p1) == nil and GlowOf(p2) == nil, "no glow frames are pre-created for pet header buttons")
+    check(GlowOf(ownPet) == nil, "no glow frame is pre-created for EUI's own pet frame")
+    check(GlowOf(selfPet) == nil, "no glow frame is pre-created for the self-pet button")
+    check(GlowOf(ownerPet) == nil, "no glow frame is pre-created for a Beside Owner pet")
 
     p1:SetAlpha(1)
     p2:SetAlpha(1)
@@ -1635,7 +1672,8 @@ do
 
     local ns = LoadAddon(env)
     Login(env)
-    local g1, g2, gOwn = GlowOf(p1), GlowOf(p2), GlowOf(ownPet)
+    check(GlowOf(p1) == nil and GlowOf(p2) == nil and GlowOf(ownPet) == nil,
+        "no pet-frame glows exist before a cast")
     ownPet:SetAlpha(1)
     check(near(ownPet._alpha, 0.4), "full-health own pet frame dims before cast tests")
 
@@ -1643,7 +1681,7 @@ do
     -- neither is lit.
     env.testSpellTargetName = "Imp"
     env.testEventFrame:Fire("UNIT_SPELLCAST_START", "player", "Cast-Pet-1")
-    check(g1._shown == false and g2._shown == false and gOwn._shown == false,
+    check(GlowOf(p1) == nil and GlowOf(p2) == nil and GlowOf(ownPet) == nil,
         "ambiguous duplicate pet name does not light every namesake")
     env.testEventFrame:Fire("UNIT_SPELLCAST_STOP", "player", "Cast-Pet-1")
 
@@ -1651,7 +1689,7 @@ do
     env.testAliases.mouseover = "partypet2"
     env.testUnits.mouseover = true
     env.testEventFrame:Fire("UNIT_SPELLCAST_START", "player", "Cast-Pet-2")
-    check(g2._shown == true and g1._shown == false and gOwn._shown == false,
+    check(GlowOf(p2) ~= nil and GlowOf(p1) == nil and GlowOf(ownPet) == nil,
         "mouseover selects the intended pet when names are duplicated")
     env.testEventFrame:Fire("UNIT_SPELLCAST_STOP", "player", "Cast-Pet-2")
 
@@ -1661,14 +1699,14 @@ do
     env.testAliases.target = "partypet1"
     env.testUnits.target = true
     env.testEventFrame:Fire("UNIT_SPELLCAST_START", "player", "Cast-Pet-3")
-    check(g1._shown == true and g2._shown == false and gOwn._shown == false,
+    check(GlowOf(p1) ~= nil and GlowOf(p2) == nil and GlowOf(ownPet) == nil,
         "target selects the intended pet when names are duplicated")
     env.testEventFrame:Fire("UNIT_SPELLCAST_STOP", "player", "Cast-Pet-3")
 
     -- A unique pet name resolves without mouseover/target.
     env.testSpellTargetName = "Wolf"
     env.testEventFrame:Fire("UNIT_SPELLCAST_START", "player", "Cast-Pet-4")
-    check(gOwn._shown == true and g1._shown == false and g2._shown == false,
+    check(GlowOf(ownPet) ~= nil and GlowOf(p1) == nil and GlowOf(p2) == nil,
         "unique pet name glows the own pet frame")
     env.testEventFrame:Fire("UNIT_SPELLCAST_STOP", "player", "Cast-Pet-4")
     env.testUnits.target = nil
@@ -1679,14 +1717,14 @@ do
     env.testAliases.mouseover = "partypet2"
     env.testUnits.mouseover = true
     env.testEventFrame:Fire("UNIT_SPELLCAST_START", "player", "Cast-Pet-5")
-    check(g2._shown == true and g1._shown == false and gOwn._shown == false,
+    check(GlowOf(p2) ~= nil and GlowOf(p1) == nil and GlowOf(ownPet) == nil,
         "secret target name falls back to the mouseover pet")
     env.testEventFrame:Fire("UNIT_SPELLCAST_STOP", "player", "Cast-Pet-5")
 
     -- A readable non-pet target does not guess from a hovered pet.
     env.testSpellTargetName = "Boss"
     env.testEventFrame:Fire("UNIT_SPELLCAST_START", "player", "Cast-Pet-6")
-    check(g1._shown == false and g2._shown == false and gOwn._shown == false,
+    check(GlowOf(p1) == nil and GlowOf(p2) == nil and GlowOf(ownPet) == nil,
         "non-pet target does not glow a hovered pet frame")
     env.testEventFrame:Fire("UNIT_SPELLCAST_STOP", "player", "Cast-Pet-6")
     env.testUnits.mouseover = nil
@@ -1695,7 +1733,7 @@ do
     -- Casts made by the pet itself are ignored.
     env.testSpellTargetName = "Wolf"
     env.testEventFrame:Fire("UNIT_SPELLCAST_START", "partypet1", "Cast-Pet-7")
-    check(gOwn._shown == false and g1._shown == false and g2._shown == false,
+    check(GlowOf(ownPet) == nil and GlowOf(p1) == nil and GlowOf(p2) == nil,
         "casts by a pet do not trigger pet-frame glow")
 
     -- Pet Frames toggle also controls the pet cast glow and restores alpha.
@@ -1703,14 +1741,14 @@ do
     ns.Refresh()
     check(near(ownPet._alpha, 1), "disabling Pet Frames restores own pet frame alpha")
     env.testEventFrame:Fire("UNIT_SPELLCAST_START", "player", "Cast-Pet-8")
-    check(gOwn._shown == false and g1._shown == false and g2._shown == false,
+    check(GlowOf(ownPet) == nil and GlowOf(p1) == nil and GlowOf(p2) == nil,
         "disabling Pet Frames suppresses pet-frame cast glow")
     env.testEventFrame:Fire("UNIT_SPELLCAST_STOP", "player", "Cast-Pet-8")
 
     ns.db.pet = true
     ns.Refresh()
     env.testEventFrame:Fire("UNIT_SPELLCAST_START", "player", "Cast-Pet-9")
-    check(gOwn._shown == true, "re-enabling Pet Frames restores pet-frame cast glow")
+    check(GlowOf(ownPet) ~= nil, "re-enabling Pet Frames restores pet-frame cast glow")
     env.testEventFrame:Fire("UNIT_SPELLCAST_STOP", "player", "Cast-Pet-9")
 end
 
