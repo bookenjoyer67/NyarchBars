@@ -401,10 +401,11 @@ if scenario == "priest" then
 	local baseLive = liveContainerCount()
 	ns:Apply("raid")
 	check(liveContainerCount() == baseLive, "unchanged refresh does not allocate containers")
-	local oldOutlines = {}
+	local oldOutlineRaid2 = getContainer(ns, "outline", "raid2")
+	local oldOutlineCount = 0
 	for _, f in ipairs(T.frames) do
 		if f.kind == "AuraContainer" and f.pomKind == "outline" and not f.pomRetired then
-			oldOutlines[#oldOutlines + 1] = f
+			oldOutlineCount = oldOutlineCount + 1
 		end
 	end
 	local oldWidths = {}
@@ -415,12 +416,13 @@ if scenario == "priest" then
 	oldWidths[T.petButton] = T.petButton.width
 	T.petButton:SetWidth(T.petButton.width + 13)
 	T.fire("UI_SCALE_CHANGED"); T.advance(0.2)
-	check(liveContainerCount() == baseLive, "resizing target frames replaces outlines without raising live container count")
-	local retiredCleanly = #oldOutlines > 0
-	for _, c in ipairs(oldOutlines) do
-		if not c.pomRetired or c.parent ~= nil or c.pomButtons ~= nil then retiredCleanly = false end
-	end
-	check(retiredCleanly, "old outline containers are retired, detached and have no retained slot list")
+	check(liveContainerCount() == baseLive, "resizing target frames keeps the same live container count")
+	local outlineAfterResize = getContainer(ns, "outline", "raid2")
+	check(oldOutlineCount > 0 and outlineAfterResize == oldOutlineRaid2 and outlineAfterResize.pomRetired ~= true,
+		"resizing target frames reuses the existing outline container and textures")
+	check(outlineAfterResize and outlineAfterResize.slots[1].button.pomOrbitW == T.buttons.raid2.width
+		and outlineAfterResize.slots[1].button.pomOrbitH == T.buttons.raid2.height,
+		"resized outline updates the sparkle orbit dimensions in place")
 	for button, width in pairs(oldWidths) do button:SetWidth(width) end
 	T.fire("UI_SCALE_CHANGED"); T.advance(0.2)
 	check(liveContainerCount() == baseLive, "restoring frame sizes keeps live container count stable")
@@ -656,6 +658,7 @@ elseif scenario == "nonpriest" then
 elseif scenario == "party" then
 	section("Party: canonical party tokens, generic scan maps raid-token frame buttons by GUID")
 	T.setParty(4, "PRIEST")
+	T.units.party1.class = "PRIEST" -- one other priest is present in the party
 	-- Frame addon uses raid1..raid5 tokens even in a party; our containers use party tokens.
 	T.units.raid1 = T.units.player; T.units.raid2 = T.units.party1; T.units.raid3 = T.units.party2
 	T.units.raid4 = T.units.party3; T.units.raid5 = T.units.party4
@@ -674,6 +677,9 @@ elseif scenario == "party" then
 	check(anchors.party2 and anchors.party2.button == T.buttons.raid3, "party2 mapped to raid3 frame by GUID")
 	local oc = getContainer(ns, "other", "party2")
 	check(oc and oc.parent.pomTarget == T.buttons.raid3, "container for party2 anchored to the matching frame")
+	local partyCounts = countContainers(ns)
+	check(partyCounts.otherSlots == partyCounts.other,
+		"one other priest in the party allocates one other-PoM slot per unit, not three")
 	T.setOtherPom("party2", 1)
 	check(oc.slots[1].button.shown == true, "other-PoM badge shown for party2")
 	local st = ns.modules.raid:Status()
@@ -723,6 +729,16 @@ elseif scenario == "party" then
 	check(#getActiveContainers(ns, "own", "player") == 2, "overlays return to both self frames")
 	T.setOwnPom("player", false)
 	T.setOtherPom("player", 0)
+
+	section("Other-PoM layer is omitted when no other priest is in the group")
+	T.units.party1.class = "WARRIOR"
+	ns:Apply()
+	check(#getActiveContainers(ns, "other", "party2") == 0,
+		"no other-PoM containers are allocated when no other priest is present")
+	T.units.party1.class = "PRIEST"
+	ns:Apply()
+	check(#getActiveContainers(ns, "other", "party2") == 1,
+		"another priest joining restores the one-slot other-PoM container")
 
 else
 	error("unknown scenario " .. tostring(scenario))
