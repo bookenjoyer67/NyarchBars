@@ -351,10 +351,12 @@ local function otherSlotCount()
 			if ns.UnitClass(unit) == "PRIEST" then n = n + 1 end
 		end
 	end
-	-- Keep a probe container available for /pom othertest even when no other priest is present.
+	-- One single-slot container per target shows the best matching other-priest PoM; stacking
+	-- would require AddAuraGroup, which preallocates ten fully built AuraButtons per target.
+	-- Keep a probe container available for /pom othertest even without another priest.
 	if n < 1 then n = state.otherFilter ~= nil and 1 or 0 end
-	if n > OTHER_SLOTS then n = OTHER_SLOTS end
-	return n
+	if n < 1 then return 0 end
+	return 1
 end
 
 local function ensureTarget(target, unit)
@@ -367,14 +369,9 @@ end
 local function ensureContainer(entry, unit, kind, host, slotCount)
 	local c = entry[kind]
 	if c and kind == "other" and c.pomSlotCount ~= slotCount then
-		if c.pomMode == "group" and c.SetAuraGroupMaxFrameCount then
-			pcall(c.SetAuraGroupMaxFrameCount, c, c.pomGroupKey, slotCount)
-			c.pomSlotCount = slotCount
-		else
-			O.RetireContainer(c)
-			entry[kind] = nil
-			c = nil
-		end
+		O.RetireContainer(c)
+		entry[kind] = nil
+		c = nil
 	end
 	if c then return c end
 	slotCount = slotCount or (kind == "own" and 1 or OTHER_SLOTS)

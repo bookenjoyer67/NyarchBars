@@ -109,12 +109,12 @@ if scenario == "priest" then
 	local counts = countContainers(ns)
 	check(counts.own == 5, "own containers for 5 units, got " .. counts.own)
 	check(counts.other == 5, "other containers for 5 units, got " .. counts.other)
-	check(counts.otherSlots == 15, "three other slots per unit, got " .. counts.otherSlots)
+	check(counts.otherSlots == 5, "one other slot per unit, got " .. counts.otherSlots)
 	check(counts.mirror == 5, "mirror containers for 5 units, got " .. counts.mirror)
 	check(counts.mirrorSlots == 5, "one mirror slot per unit, got " .. counts.mirrorSlots)
 
 	local totalSlots, badSlots = allBadgeSlotsClickThrough()
-	check(totalSlots == 20, "20 badge slots created, got " .. totalSlots)
+	check(totalSlots == 10, "10 badge slots created, got " .. totalSlots)
 	check(badSlots == 0, "all on-frame badges are click-through (" .. badSlots .. " bad)")
 
 	local sample = getContainer(ns, "own", "raid2")
@@ -152,32 +152,26 @@ if scenario == "priest" then
 	T.setOtherPom("raid3", 2)
 	local oc = getContainer(ns, "other", "raid3")
 	check(oc ~= nil, "other container exists for raid3")
-	check(oc.isGroup == true and oc.groupKey == "pomGroup", "other container uses one AuraGroup for multiple PoMs")
-	check(oc.groupOpts and oc.groupOpts.maxFrameCount == 3, "AuraGroup maxFrameCount is 3")
-	check(oc.filter == "HELPFUL|!PLAYER", "AuraGroup uses Cast By Others filter")
-	check(oc.candidateFilters and oc.candidateFilters.pomGroup ~= nil, "AuraGroup candidate filters updated by group key")
-	local sizedOK = #oc.slots == 10
+	check(oc.isGroup ~= true and oc.pomMode == "slots", "other container uses one single-slot AuraSlot, not a 10-frame AuraGroup")
+	check(oc.filter == "HELPFUL|!PLAYER", "other slot uses Cast By Others filter")
+	check(oc.candidateFilters and oc.candidateFilters.pom1 ~= nil, "other slot candidate filters updated by slot key")
+	local sizedOK = #oc.slots == 1
 	for _, slot in ipairs(oc.slots) do
 		if slot.button.width ~= 18 or slot.button.height ~= 18 or slot.button.mouse then sizedOK = false end
 	end
-	check(oc.maxFrameCount == 3, "AuraGroup is explicitly capped to 3 visible frames")
-	check(sizedOK, "all ten preallocated AuraGroup pool buttons are sized 18x18 and click-through")
-	check(oc.slots[1].button.shown == true and oc.slots[2].button.shown == true, "two stacked other-PoM badges shown")
-	check(oc.slots[3].button.shown == false, "third slot stays hidden with only two PoMs")
-	check(oc.slots[1].button.pomBuilt == true and oc.slots[2].button.pomBuilt == true,
-		"shown group buttons build their badge visuals on demand")
-	local lazyPool = true
-	for i = 3, 10 do
-		local b = oc.slots[i].button
-		if b.pomBuilt or b.pomBg or #b.children > 0 then lazyPool = false end
+	check(sizedOK, "the single other-slot button is sized 18x18 and click-through")
+	check(oc.slots[1].button.shown == true, "other-PoM badge shown")
+	check(oc.slots[1].button.mouse == false, "other-PoM badge takes no mouse input")
+	local groupCount = 0
+	for _, f in ipairs(T.frames) do
+		if f.kind == "AuraContainer" and f.pomKind and f.isGroup then groupCount = groupCount + 1 end
 	end
-	check(lazyPool, "unshown AuraGroup pool buttons allocate no textures, fonts or cooldowns")
-	check(oc.slots[1].button.mouse == false and oc.slots[2].button.mouse == false, "other-PoM badges take no mouse input")
+	check(groupCount == 0, "no PoM container preallocates a ten-button AuraGroup pool")
 	T.setOtherPom("raid3", 0)
 
 	section("Other-priest filter probe")
 	local stDefault = ns.modules.raid:Status()
-	check(stDefault:find("Other layer: filter=HELPFUL|!PLAYER created=5/5 enabled=5 slots=15", 1, true) ~= nil, "status reports the other-priest layer state: " .. stDefault)
+	check(stDefault:find("Other layer: filter=HELPFUL|!PLAYER created=5/5 enabled=5 slots=5", 1, true) ~= nil, "status reports the other-priest layer state: " .. stDefault)
 	local ocDefault = getContainer(ns, "other", "raid3")
 	T.slash("othertest")
 	local ocAll = getContainer(ns, "other", "raid3")
@@ -407,16 +401,16 @@ if scenario == "priest" then
 	end
 	check(playingAgain, "sparkle setting on shows sparkle textures and restores the driver")
 
-	section("Other-layer visible cap tracks priest count without rebuilding")
+	section("Other layer remains one slot as priest count changes")
 	local ocCap = getContainer(ns, "other", "raid2")
 	T.units.raid5.class = "WARRIOR"
 	ns:Apply()
-	check(getContainer(ns, "other", "raid2") == ocCap and ocCap.maxFrameCount == 2,
-		"one fewer other priest lowers the group cap in place")
+	check(getContainer(ns, "other", "raid2") == ocCap and #ocCap.slots == 1,
+		"fewer other priests keeps the single-slot container in place")
 	T.units.raid5.class = "PRIEST"
 	ns:Apply()
-	check(getContainer(ns, "other", "raid2") == ocCap and ocCap.maxFrameCount == 3,
-		"restoring the other priest raises the group cap in place without a new container")
+	check(getContainer(ns, "other", "raid2") == ocCap and #ocCap.slots == 1,
+		"restoring the other priest keeps the same single-slot container")
 
 	section("Memory lifecycle and diagnostics")
 	local baseLive = liveContainerCount()
