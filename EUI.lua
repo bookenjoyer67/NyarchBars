@@ -1,7 +1,7 @@
 -- NyarchBars - EllesmereUI plugin registration and pack-level slash command
 
 local _, pack = ...
-pack.VERSION = "1.0.4"
+pack.VERSION = "1.0.5"
 
 local PLUGIN_ID = "NyarchBars"
 local registered = false
