@@ -7,3 +7,8 @@
 dist/
 build/
 *.zip
+
+# Local development helpers (not tracked)
+install.sh
+package.sh
+release.sh
