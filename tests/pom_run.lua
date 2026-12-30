@@ -11,15 +11,17 @@ end
 local function section(msg) print("== " .. msg) end
 
 local function countContainers(ns)
-	local own, other, mirror, ownSlots, otherSlots, mirrorSlots = 0, 0, 0, 0, 0, 0
+	local own, other, mirror, outline, ownSlots, otherSlots, mirrorSlots = 0, 0, 0, 0, 0, 0, 0
 	for _, f in ipairs(T.frames) do
 		if f.kind == "AuraContainer" and f.pomKind then
 			if f.pomKind == "own" then own = own + 1; ownSlots = ownSlots + #f.slots
 			elseif f.pomKind == "other" then other = other + 1; otherSlots = otherSlots + math.min(#f.slots, f.maxFrameCount or #f.slots)
-			elseif f.pomKind == "mirror" then mirror = mirror + 1; mirrorSlots = mirrorSlots + #f.slots end
+			elseif f.pomKind == "mirror" then mirror = mirror + 1; mirrorSlots = mirrorSlots + #f.slots
+			elseif f.pomKind == "outline" then outline = outline + 1 end
 		end
 	end
-	return { own = own, other = other, mirror = mirror, ownSlots = ownSlots, otherSlots = otherSlots, mirrorSlots = mirrorSlots }
+	return { own = own, other = other, mirror = mirror, outline = outline,
+		ownSlots = ownSlots, otherSlots = otherSlots, mirrorSlots = mirrorSlots }
 end
 
 local function getContainer(ns, kind, unit)
@@ -37,6 +39,14 @@ local function liveContainerCount()
 	local n = 0
 	for _, f in ipairs(T.frames) do
 		if f.kind == "AuraContainer" and f.pomKind and not f.pomRetired then n = n + 1 end
+	end
+	return n
+end
+
+local function liveContainersForUnit(unit)
+	local n = 0
+	for _, f in ipairs(T.frames) do
+		if f.kind == "AuraContainer" and f.pomKind and not f.pomRetired and f.unit == unit then n = n + 1 end
 	end
 	return n
 end
@@ -107,14 +117,23 @@ if scenario == "priest" then
 	check(ns.FeatureOn ~= nil and ns:FeatureOn("priest") == true, "priest feature on")
 
 	local counts = countContainers(ns)
-	check(counts.own == 5, "own containers for 5 units, got " .. counts.own)
-	check(counts.other == 5, "other containers for 5 units, got " .. counts.other)
-	check(counts.otherSlots == 5, "one other slot per unit, got " .. counts.otherSlots)
-	check(counts.mirror == 5, "mirror containers for 5 units, got " .. counts.mirror)
-	check(counts.mirrorSlots == 5, "one mirror slot per unit, got " .. counts.mirrorSlots)
+	check(counts.own == 0, "no own containers created for idle units at login, got " .. counts.own)
+	check(counts.outline == 0, "no outline containers created for idle units at login, got " .. counts.outline)
+	check(counts.other == 0, "no other-priest containers created at login, got " .. counts.other)
+	check(counts.mirror == 0, "no Mirror containers created for idle units at login, got " .. counts.mirror)
+
+	T.setOwnPom("raid2", true)
+	ns:Apply()
+	counts = countContainers(ns)
+	check(counts.own == 1, "only the own-PoM holder gets an own container, got " .. counts.own)
+	check(counts.outline == 1, "only the own-PoM holder gets an outline container, got " .. counts.outline)
+	check(counts.mirror == 1, "only the own-PoM holder gets a Mirror container, got " .. counts.mirror)
+	check(counts.other == 0, "no other-priest containers before another priest's PoM is seen, got " .. counts.other)
+	check(getContainer(ns, "own", "raid3") == nil and getContainer(ns, "outline", "raid3") == nil
+		and getContainer(ns, "mirror", "raid3") == nil, "idle unit raid3 has no own, outline or Mirror containers")
 
 	local totalSlots, badSlots = allBadgeSlotsClickThrough()
-	check(totalSlots == 10, "10 badge slots created, got " .. totalSlots)
+	check(totalSlots == 1, "one badge slot created for the single holder, got " .. totalSlots)
 	check(badSlots == 0, "all on-frame badges are click-through (" .. badSlots .. " bad)")
 
 	local sample = getContainer(ns, "own", "raid2")
@@ -144,13 +163,26 @@ if scenario == "priest" then
 	T.setOwnPom("raid2", true)
 	check(sample.slots[1].button.shown == true, "own slot shown on raid2 when raid2 holds my PoM")
 	local otherOwn = getContainer(ns, "own", "raid3")
-	check(otherOwn.slots[1].button.shown == false, "own slot on raid3 stays hidden")
+	check(otherOwn == nil, "own container is not created for a non-holder")
 	check(sample.parent._alpha == 1, "host visible for shown frame button")
 	T.setOwnPom("raid2", false)
 
+	section("Lazy creation for a second out-of-combat holder")
+	T.setOwnPom("raid3", true)
+	ns:Apply()
+	check(getContainer(ns, "own", "raid3") ~= nil, "second holder's own container appears on refresh")
+	check(getContainer(ns, "outline", "raid3") ~= nil, "second holder's outline container appears on refresh")
+	check(getContainer(ns, "mirror", "raid3") ~= nil, "second holder's Mirror container appears on refresh")
+	check(getContainer(ns, "own", "raid2") ~= nil and getContainer(ns, "outline", "raid2") ~= nil
+		and getContainer(ns, "mirror", "raid2") ~= nil, "earlier holder containers persist while still in the group")
+	check(countContainers(ns).other == 0, "still no other-priest containers with no other PoM observed")
+	T.setOwnPom("raid3", false)
+
 	section("Other priests' PoMs (no peer addon involved)")
 	T.setOtherPom("raid3", 2)
+	ns:Apply("raid")
 	local oc = getContainer(ns, "other", "raid3")
+	check(getContainer(ns, "other", "raid2") == nil, "no other-priest container for an idle unit")
 	check(oc ~= nil, "other container exists for raid3")
 	check(oc.isGroup ~= true and oc.pomMode == "slots", "other container uses one single-slot AuraSlot, not a 10-frame AuraGroup")
 	check(oc.filter == "HELPFUL|!PLAYER", "other slot uses Cast By Others filter")
@@ -171,7 +203,7 @@ if scenario == "priest" then
 
 	section("Other-priest filter probe")
 	local stDefault = ns.modules.raid:Status()
-	check(stDefault:find("Other layer: filter=HELPFUL|!PLAYER created=5/5 enabled=5 slots=5", 1, true) ~= nil, "status reports the other-priest layer state: " .. stDefault)
+	check(stDefault:find("Other layer: filter=HELPFUL|!PLAYER created=1/5 enabled=1 slots=1", 1, true) ~= nil, "status reports the other-priest layer state: " .. stDefault)
 	local ocDefault = getContainer(ns, "other", "raid3")
 	T.slash("othertest")
 	local ocAll = getContainer(ns, "other", "raid3")
@@ -180,7 +212,7 @@ if scenario == "priest" then
 	T.setOtherPom("raid3", 1)
 	check(ocAll and ocAll.slots[1].button.shown == true, "probe HELPful layer renders the other-priest badge")
 	T.setOtherPom("raid3", 0)
-	check(ns.modules.raid:Status():find("Other layer: filter=HELPFUL created=5/5", 1, true) ~= nil, "status reflects the probe filter")
+	check(ns.modules.raid:Status():find("Other layer: filter=HELPFUL created=1/5", 1, true) ~= nil, "status reflects the probe filter")
 	T.slash("othertest")
 	local ocOwn = getContainer(ns, "other", "raid3")
 	check(ocOwn and ocOwn.filter == "HELPFUL|PLAYER" and ocOwn.enabled, "second probe step uses own-cast HELPful|PLAYER as a control")
@@ -227,14 +259,19 @@ if scenario == "priest" then
 	ns:Apply()
 	local petUnits = ns.Frames.GetUnits()
 	check(#petUnits == 6 and petUnits[6] == "raidpet2", "existing raid pet is added to the canonical unit list")
+	check(getContainer(ns, "own", "raidpet2") == nil and getContainer(ns, "other", "raidpet2") == nil
+		and getContainer(ns, "outline", "raidpet2") == nil and getContainer(ns, "mirror", "raidpet2") == nil,
+		"raid pet gets no containers before it is observed holding a PoM")
+	T.setOwnPom("raidpet2", true)
+	ns:Apply()
 	local petOwn = getContainer(ns, "own", "raidpet2")
 	local petOther = getContainer(ns, "other", "raidpet2")
 	local petOutline = getContainer(ns, "outline", "raidpet2")
 	local petMirror = getContainer(ns, "mirror", "raidpet2")
-	check(petOwn ~= nil and petOther ~= nil and petMirror ~= nil, "raid pet gets own, other and Mirror aura containers")
+	check(petOwn ~= nil and petOutline ~= nil and petMirror ~= nil, "observed pet holder gets own, outline and Mirror aura containers")
+	check(petOther == nil, "pet gets no other-priest container before another priest's PoM is observed")
 	check(petOwn and petOwn.parent.pomTarget == petButton, "pet own-PoM badge host is anchored to the pet frame button")
 	check(petOutline ~= nil and petOutline.parent.pomTarget == petButton, "pet gold outline host is anchored to the pet frame button")
-	T.setOwnPom("raidpet2", true)
 	check(petOwn and petOwn.slots[1].button.shown == true, "gold badge shows on the pet frame when the pet holds my PoM")
 	check(petOutline and petOutline.slots[1].button.shown == true, "gold outline shows on the pet frame when the pet holds my PoM")
 	check(petMirror and petMirror.slots[1].button.shown == true, "PoM Mirror display shows when the pet holds my PoM")
@@ -248,7 +285,9 @@ if scenario == "priest" then
 	end
 	T.setOwnPom("raidpet2", false)
 	T.setOtherPom("raidpet2", 1)
-	check(petOther and petOther.slots[1].button.shown == true, "another priest's PoM badge shows on the pet frame")
+	ns:Apply("raid")
+	petOther = getContainer(ns, "other", "raidpet2")
+	check(petOther ~= nil and petOther.slots[1].button.shown == true, "another priest's PoM badge shows on the pet frame once observed")
 	T.setOtherPom("raidpet2", 0)
 	-- Pet without a frame: Board fallback covers the pet unit.
 	petButton:Hide(); T.fire("GROUP_ROSTER_UPDATE"); T.advance(0.2)
@@ -261,9 +300,10 @@ if scenario == "priest" then
 	petButton:Show(); T.fire("GROUP_ROSTER_UPDATE"); T.advance(0.2)
 	check(boardPet and not boardPet:IsShown(), "PoM Board hides again when the pet frame is visible")
 	-- Track-pets switch
+	local petOwnCurrent = getContainer(ns, "own", "raidpet2")
 	ns.db.raid.trackPets = false; ns:Apply()
 	local noPetUnits = ns.Frames.GetUnits()
-	check(#noPetUnits == 5 and petOwn.pomRetired == true and petMirror.pomRetired == true, "Track player pets off retires pet containers from Raid and Mirror")
+	check(#noPetUnits == 5 and petOwnCurrent and petOwnCurrent.pomRetired == true and petMirror.pomRetired == true, "Track player pets off retires pet containers from Raid and Mirror")
 	ns.db.raid.trackPets = true; ns:Apply()
 	local petOwnBack = getContainer(ns, "own", "raidpet2")
 	local petMirrorBack = getContainer(ns, "mirror", "raidpet2")
@@ -283,7 +323,7 @@ if scenario == "priest" then
 	T.setOwnPom("raid2", true)
 	check(mc.slots[1].button.shown == true, "Mirror shows the holder slot for raid2")
 	local mcPlayer = getContainer(ns, "mirror", "player")
-	check(mcPlayer and mcPlayer.slots[1].button.shown == false, "other Mirror unit slots stay hidden")
+	check(mcPlayer == nil, "unobserved unit has no Mirror container")
 	T.setOwnPom("raid2", false)
 
 	section("Mirror out-of-combat @mouseover and tooltip")
@@ -301,6 +341,10 @@ if scenario == "priest" then
 	check(GameTooltip.tipShown and GameTooltip.owner == hover and GameTooltip.unit == "raid2", "hovering Mirror out of combat opens the holder's real unit tooltip")
 	T.setOwnPom("raid2", false); T.setOwnPom("raid3", true)
 	T.advance(0.3)
+	check(getContainer(ns, "own", "raid3") ~= nil and getContainer(ns, "outline", "raid3") ~= nil
+		and getContainer(ns, "mirror", "raid3") ~= nil, "new out-of-combat holder raid3 gets its containers on refresh")
+	check(getContainer(ns, "own", "raid2") ~= nil and getContainer(ns, "mirror", "raid2") ~= nil,
+		"earlier holder Mirror and badge containers stay available for combat switching")
 	check(hover.attrs.unit == "raid3", "hover button retargets when the holder changes out of combat")
 	check(GameTooltip.unit == "raid3", "open Mirror tooltip follows the holder change")
 	hover.scripts.OnLeave(hover)
@@ -402,17 +446,19 @@ if scenario == "priest" then
 	check(playingAgain, "sparkle setting on shows sparkle textures and restores the driver")
 
 	section("Other layer remains one slot as priest count changes")
-	local ocCap = getContainer(ns, "other", "raid2")
+	local ocCap = getContainer(ns, "other", "raid3")
 	T.units.raid5.class = "WARRIOR"
 	ns:Apply()
-	check(getContainer(ns, "other", "raid2") == ocCap and #ocCap.slots == 1,
+	check(getContainer(ns, "other", "raid3") == ocCap and #ocCap.slots == 1,
 		"fewer other priests keeps the single-slot container in place")
 	T.units.raid5.class = "PRIEST"
 	ns:Apply()
-	check(getContainer(ns, "other", "raid2") == ocCap and #ocCap.slots == 1,
+	check(getContainer(ns, "other", "raid3") == ocCap and #ocCap.slots == 1,
 		"restoring the other priest keeps the same single-slot container")
 
 	section("Memory lifecycle and diagnostics")
+	T.setOwnPom("raid5", true); T.setOtherPom("raid5", 1); ns:Apply()
+	T.setOwnPom("raid5", false); T.setOtherPom("raid5", 0)
 	local baseLive = liveContainerCount()
 	ns:Apply("raid")
 	check(liveContainerCount() == baseLive, "unchanged refresh does not allocate containers")
@@ -441,7 +487,7 @@ if scenario == "priest" then
 	for button, width in pairs(oldWidths) do button:SetWidth(width) end
 	T.fire("UI_SCALE_CHANGED"); T.advance(0.2)
 	check(liveContainerCount() == baseLive, "restoring frame sizes keeps live container count stable")
-	local previousOther = getContainer(ns, "other", "raid2")
+	local previousOther = getContainer(ns, "other", "raid3")
 	for _ = 1, 3 do T.slash("othertest") end
 	check(liveContainerCount() == baseLive, "cycling other-PoM filters retires replaced containers")
 	check(previousOther and previousOther.pomRetired == true and previousOther.parent == nil,
@@ -450,11 +496,8 @@ if scenario == "priest" then
 	local savedRaid5 = T.units.raid5
 	T.units.raid5 = nil
 	ns:Apply()
-	local raid5Live = 0
-	for _, f in ipairs(T.frames) do
-		if f.kind == "AuraContainer" and f.pomKind and not f.pomRetired and f.unit == "raid5" then raid5Live = raid5Live + 1 end
-	end
-	check(raid5Live == 0 and liveContainerCount() == baseLive - 4, "leaving-group unit containers and Mirror slot are released")
+	check(liveContainersForUnit("raid5") == 0 and liveContainerCount() == baseLive - 4,
+		"leaving-group unit containers and Mirror slot are released")
 	T.units.raid5 = savedRaid5
 	ns:Apply()
 	check(liveContainerCount() == baseLive, "returning unit recreates its containers without leaking old ones")
@@ -541,15 +584,24 @@ if scenario == "priest" then
 	section("Combat deferral")
 	local beforeCombat = getActiveContainers(ns, "own", "raid2")
 	check(#beforeCombat == 1 and beforeCombat[1].parent.pomTargetIsCell == false, "raid2 overlay starts on its frame")
+	local liveBeforeCombat = liveContainerCount()
 	T.lockdown = true
+	T.setOwnPom("raid4", true)
+	T.setOtherPom("raid4", 1)
 	T.buttons.raid2:Hide()
+	ns:Apply()
 	T.fire("GROUP_ROSTER_UPDATE")
 	T.advance(0.3)
 	local duringCombat = getActiveContainers(ns, "own", "raid2")
 	check(#duringCombat == 1 and duringCombat[1].parent.pomTargetIsCell == false, "no container rebuild attempted in combat")
+	check(liveContainerCount() == liveBeforeCombat and liveContainersForUnit("raid4") == 0,
+		"no new containers are created while InCombatLockdown() is true")
 	T.lockdown = false
 	T.fire("PLAYER_REGEN_ENABLED")
 	T.advance(0.3)
+	check(liveContainersForUnit("raid4") == 4, "new holder containers are created after combat ends")
+	T.setOwnPom("raid4", false)
+	T.setOtherPom("raid4", 0)
 	local afterCombat = getActiveContainers(ns, "own", "raid2")
 	check(#afterCombat == 1 and afterCombat[1].parent.pomTargetIsCell == true, "rebuild happens after combat ends")
 	check(beforeCombat[1].pomRetired == true, "deferred rebuild retires the old frame overlay")
@@ -654,10 +706,16 @@ elseif scenario == "nonpriest" then
 	local counts = countContainers(ns)
 	check(counts.mirror == 0, "no Mirror containers for non-priest, got " .. counts.mirror)
 	check(counts.own == 0, "no own-PoM containers for non-priest, got " .. counts.own)
-	check(counts.other == 5, "other-PoM containers active for non-priest, got " .. counts.other)
+	check(counts.other == 0, "no other-PoM containers created lazily at login, got " .. counts.other)
 	check(T.find("PomAnchorMirror") == nil, "no Mirror frame created for non-priest")
 	T.setOtherPom("raid2", 1)
+	ns:Apply("raid")
 	local oc = getContainer(ns, "other", "raid2")
+	check(oc ~= nil, "other container appears only for the observed holder")
+	check(getContainer(ns, "other", "raid3") == nil, "idle units get no other-priest containers for non-priest")
+	counts = countContainers(ns)
+	check(counts.other == 1, "only one other-PoM container exists after one observed holder, got " .. counts.other)
+	check(counts.own == 0 and counts.mirror == 0, "non-priest still has no own or Mirror containers")
 	check(oc and oc.slots[1].button.shown == true, "non-priest sees another priest's PoM badge")
 	check(oc and oc.slots[1].button.mouse == false, "badge remains click-through for non-priest")
 	local _, bad = allBadgeSlotsClickThrough()
@@ -690,19 +748,23 @@ elseif scenario == "party" then
 	local anchors = ns.Frames.Discover()
 	check(anchors.player and anchors.player.button == T.buttons.raid1, "self frame mapped by identity, not token")
 	check(anchors.party2 and anchors.party2.button == T.buttons.raid3, "party2 mapped to raid3 frame by GUID")
+	check(getContainer(ns, "other", "party2") == nil, "no other container before any other-PoM holder is observed")
+	T.setOtherPom("party2", 1)
+	ns:Apply("raid")
 	local oc = getContainer(ns, "other", "party2")
 	check(oc and oc.parent.pomTarget == T.buttons.raid3, "container for party2 anchored to the matching frame")
 	local partyCounts = countContainers(ns)
-	check(partyCounts.otherSlots == partyCounts.other,
-		"one other priest in the party allocates one other-PoM slot per unit, not three")
-	T.setOtherPom("party2", 1)
-	check(oc.slots[1].button.shown == true, "other-PoM badge shown for party2")
+	check(partyCounts.otherSlots == partyCounts.other and partyCounts.other == 1,
+		"one other priest in the party allocates one other-PoM slot for the observed holder, not three")
+	check(oc and oc.slots[1].button.shown == true, "other-PoM badge shown for party2")
 	local st = ns.modules.raid:Status()
 	check(st:find("0 on PoM Board") ~= nil, "all party frames resolved: " .. st)
 
 	section("Player unit shown on both player frame and party self frame")
 	local playerButton = T.addUnitButton("player", UIParent, { height = 40, level = 20 })
-	T.fire("GROUP_ROSTER_UPDATE"); T.advance(0.2)
+	T.setOwnPom("player", true)
+	T.setOtherPom("player", 1)
+	ns:Apply("raid")
 	local anchorsBoth = ns.Frames.Discover()
 	check(anchorsBoth.player and anchorsBoth.player.button == playerButton, "highest-scoring player frame remains the primary anchor")
 	local ownBoth = getActiveContainers(ns, "own", "player")
@@ -721,8 +783,6 @@ elseif scenario == "party" then
 	check(#outlineBoth == 2 and outlineTargets[playerButton] and outlineTargets[T.buttons.raid1], "gold outline anchors to both frames")
 	ns:Apply("raid")
 	check(#getActiveContainers(ns, "own", "player") == 2 and #getActiveContainers(ns, "outline", "player") == 2, "repeat refresh does not duplicate overlays")
-	T.setOwnPom("player", true)
-	T.setOtherPom("player", 1)
 	local ownShown, otherShown, outlineShown = 0, 0, 0
 	for _, c in ipairs(getActiveContainers(ns, "own", "player")) do if c.slots[1].button.shown then ownShown = ownShown + 1 end end
 	for _, c in ipairs(getActiveContainers(ns, "other", "player")) do if c.slots[1].button.shown then otherShown = otherShown + 1 end end
@@ -754,6 +814,24 @@ elseif scenario == "party" then
 	ns:Apply()
 	check(#getActiveContainers(ns, "other", "party2") == 1,
 		"another priest joining restores the one-slot other-PoM container")
+
+elseif scenario == "raid40" then
+	section("40-man raid lazy per-unit containers")
+	T.setRaid(40, "PRIEST")
+	local hdr = T.addEUIHeader(1)
+	T.buttons = {}
+	for i = 1, 40 do
+		T.buttons["raid" .. i] = T.addUnitButton("raid" .. i, hdr, { height = 36 })
+	end
+	local ns = loadAll()
+	check(liveContainerCount() == 0, "40-man raid starts with zero AuraContainers, got " .. liveContainerCount())
+	T.setOwnPom("raid2", true)
+	ns:Apply()
+	local live = liveContainerCount()
+	check(liveContainersForUnit("raid2") == 3,
+		"single holder gets own badge, outline and Mirror containers, got " .. liveContainersForUnit("raid2"))
+	check(getContainer(ns, "other", "raid2") == nil, "single holder has no other-priest container")
+	check(live <= 12, "40-man raid with one holder stays far below the old 160 live containers (got " .. live .. ")")
 
 else
 	error("unknown scenario " .. tostring(scenario))

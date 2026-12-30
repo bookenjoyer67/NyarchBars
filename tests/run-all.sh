@@ -6,7 +6,7 @@ for f in $(find . -name '*.lua' -not -path './dist/*' | sort); do
   luac5.1 -p "$f"
 done
 
-for scenario in priest nonpriest party; do
+for scenario in priest nonpriest party raid40; do
   lua5.1 tests/pom_run.lua "$scenario"
 done
 lua5.1 tests/fhf_run.lua

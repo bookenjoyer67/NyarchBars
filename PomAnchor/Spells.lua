@@ -106,26 +106,49 @@ function S.IsKnownSpellID(id)
 end
 
 ---------------------------------------------------------------------------
--- Out-of-combat holder scan (used only for the Mirror tooltip)
+-- Out-of-combat holder scans for lazy container creation and the Mirror tooltip
 ---------------------------------------------------------------------------
 local function isSecret(v)
 	return issecretvalue and issecretvalue(v) and true or false
 end
 
-local function readHelpfulOwnAura(unit, index)
+local function readAura(unit, index, filter)
 	if C_UnitAuras and C_UnitAuras.GetAuraDataByIndex then
-		local ok, aura = pcall(C_UnitAuras.GetAuraDataByIndex, unit, index, "HELPFUL|PLAYER")
+		local ok, aura = pcall(C_UnitAuras.GetAuraDataByIndex, unit, index, filter)
 		if not ok then return false, nil end
 		if isSecret(aura) then return true, nil end
 		return true, aura
 	elseif UnitAura then
-		local ok, name, _, _, _, _, _, source, _, _, spellId = pcall(UnitAura, unit, index, "HELPFUL|PLAYER")
+		local ok, name, _, _, _, _, _, source, _, _, spellId = pcall(UnitAura, unit, index, filter)
 		if not ok then return false, nil end
 		if isSecret(name) then return true, nil end
 		if name == nil then return true, nil end
 		return true, { name = name, sourceUnit = source, spellId = spellId }
 	end
 	return false, nil
+end
+
+local function auraFields(aura)
+	local spellId, name = aura.spellId, aura.name
+	if isSecret(spellId) then spellId = nil end
+	if isSecret(name) then name = nil end
+	local fromPlayer = aura.isFromPlayerOrPlayerPet
+	if isSecret(fromPlayer) then fromPlayer = nil end
+	local source = aura.sourceUnit
+	if isSecret(source) then source = nil end
+	return spellId, name, fromPlayer, source
+end
+
+local function matchesPoM(spellId, name)
+	return (type(spellId) == "number" and S.ids[spellId] == true)
+		or (type(name) == "string" and name == S.name)
+end
+
+local function sourceOwner(source)
+	if type(source) ~= "string" or not UnitIsUnit then return nil end
+	local ok, same = pcall(UnitIsUnit, source, "player")
+	if not ok then return nil end
+	return same and "player" or "other"
 end
 
 -- Returns holderUnit or nil, reason ("none" | "restricted"). Never reads in combat. When the
@@ -135,25 +158,34 @@ function S.FindOwnHolder(units)
 	if InCombatLockdown and InCombatLockdown() then return nil, "restricted" end
 	for _, unit in ipairs(units or {}) do
 		for index = 1, 50 do
-			local okRead, aura = readHelpfulOwnAura(unit, index)
+			local okRead, aura = readAura(unit, index, "HELPFUL|PLAYER")
 			if not okRead then return nil, "restricted" end
 			if aura == nil then break end
-			local spellId, name = aura.spellId, aura.name
-			if isSecret(spellId) then spellId = nil end
-			if isSecret(name) then name = nil end
-			local fromPlayer = aura.isFromPlayerOrPlayerPet
-			if isSecret(fromPlayer) then fromPlayer = nil end
-			local source = aura.sourceUnit
-			if isSecret(source) then source = nil end
-			local own = fromPlayer ~= false
-			if own and type(source) == "string" and UnitIsUnit then
-				local okU, same = pcall(UnitIsUnit, source, "player")
-				if okU and same == false then own = false end
-			end
-			local match = (type(spellId) == "number" and S.ids[spellId] == true)
-				or (type(name) == "string" and name == S.name)
-			if own and match then return unit, "found" end
+			local spellId, name, fromPlayer, source = auraFields(aura)
+			local own = fromPlayer ~= false and sourceOwner(source) ~= "other"
+			if own and matchesPoM(spellId, name) then return unit, "found" end
 		end
 	end
 	return nil, "none"
+end
+
+-- Returns a set of units currently holding another priest's PoM, plus reason ("scanned" |
+-- "restricted"). Never reads in combat. Used to create the other-priest badge layer lazily.
+function S.FindOtherHolders(units)
+	if InCombatLockdown and InCombatLockdown() then return nil, "restricted" end
+	local holders = {}
+	for _, unit in ipairs(units or {}) do
+		for index = 1, 50 do
+			local okRead, aura = readAura(unit, index, "HELPFUL|!PLAYER")
+			if not okRead then return nil, "restricted" end
+			if aura == nil then break end
+			local spellId, name, fromPlayer, source = auraFields(aura)
+			local other = fromPlayer ~= true and sourceOwner(source) ~= "player"
+			if other and matchesPoM(spellId, name) then
+				holders[unit] = true
+				break
+			end
+		end
+	end
+	return holders, "scanned"
 end

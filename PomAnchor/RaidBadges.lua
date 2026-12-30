@@ -27,6 +27,8 @@ local state = {
 	-- Keyed by the target frame (a real unit button or a PoM Board cell), so a canonical unit can
 	-- carry overlays on every visible frame button it owns (e.g. player frame + raid self frame).
 	targets = {},    -- [target] = { unit, ownHost, otherHost, own, other, outlineHost, outline }
+	observedOwn = {}, -- [unit] = true once seen holding my PoM out of combat this session
+	observedOther = {}, -- [unit] = true once seen holding another priest's PoM out of combat this session
 	otherFilter = nil, -- nil = HELPful|!PLAYER; probe override for /pom othertest
 	otherProbeIdx = 0,
 	board = nil,
@@ -353,7 +355,7 @@ local function otherSlotCount()
 	end
 	-- One single-slot container per target shows the best matching other-priest PoM; stacking
 	-- would require AddAuraGroup, which preallocates ten fully built AuraButtons per target.
-	-- Keep a probe container available for /pom othertest even without another priest.
+	-- The /pom othertest probe keeps the slot count at one even if no other priest is present.
 	if n < 1 then n = state.otherFilter ~= nil and 1 or 0 end
 	if n < 1 then return 0 end
 	return 1
@@ -491,12 +493,25 @@ local function rebuild()
 	local showOthers = cfg.showOthers ~= false
 	local otherSlots = otherSlotCount()
 
+	-- Remember who has actually held a PoM when observed out of combat. Containers are only
+	-- allocated for these units, so an idle raid does not carry three containers per unit.
+	if showOwn then
+		local holder = ns.Spells.FindOwnHolder(units)
+		if holder then state.observedOwn[holder] = true end
+	end
+	if showOthers and otherSlots > 0 then
+		local holders = ns.Spells.FindOtherHolders(units)
+		if holders then
+			for unit in pairs(holders) do state.observedOther[unit] = true end
+		end
+	end
+
 	for _, t in ipairs(activeTargets) do
 		local target, unit, isCell = t.target, t.unit, t.isCell
 		local entry = ensureTarget(target, unit)
 
 		-- my PoM (priests only; no own-marker frames are created for other classes)
-		if showOwn then
+		if showOwn and state.observedOwn[unit] then
 			local ownHost = ensureHost(entry, "own")
 			positionHost(ownHost, target, "own", isCell)
 			updateContainer(entry, unit, "own", ownHost)
@@ -516,7 +531,7 @@ local function rebuild()
 
 		-- other priests' PoMs (every class can view them; skip all other-layer containers
 		-- when the group has no other priest, since no other-PoM aura can exist)
-		if showOthers and otherSlots > 0 then
+		if showOthers and otherSlots > 0 and state.observedOther[unit] then
 			local otherHost = ensureHost(entry, "other")
 			positionHost(otherHost, target, "other", isCell)
 			updateContainer(entry, unit, "other", otherHost, otherSlots)
@@ -622,7 +637,7 @@ function M:Enable()
 		state.eventFrame = f
 		local events = {
 			"PLAYER_LOGIN", "PLAYER_ENTERING_WORLD", "GROUP_ROSTER_UPDATE", "PLAYER_REGEN_ENABLED",
-			"UI_SCALE_CHANGED", "DISPLAY_SIZE_CHANGED", "ENCOUNTER_END",
+			"UNIT_AURA", "UI_SCALE_CHANGED", "DISPLAY_SIZE_CHANGED", "ENCOUNTER_END",
 		}
 		for _, ev in ipairs(events) do pcall(f.RegisterEvent, f, ev) end
 		f:SetScript("OnEvent", function(_, event)

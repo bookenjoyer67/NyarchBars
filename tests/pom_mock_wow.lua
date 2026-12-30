@@ -265,12 +265,35 @@ end
 T.refreshContainers = function()
 	for _, f in ipairs(T.frames) do refreshContainer(f) end
 end
+local function syncAuraList(unit)
+	local list = {}
+	local otherCount = T.otherPom[unit] or 0
+	for _ = 1, otherCount do
+		list[#list + 1] = {
+			spellId = 48110, name = "Prayer of Mending",
+			sourceUnit = "otherPriest", isFromPlayerOrPlayerPet = false,
+		}
+	end
+	if T.ownPom[unit] then
+		list[#list + 1] = {
+			spellId = 401877, name = "Prayer of Mending",
+			sourceUnit = "player", isFromPlayerOrPlayerPet = true,
+		}
+	end
+	T.auras[unit] = #list > 0 and list or nil
+end
 T.setOwnPom = function(unit, on)
 	T.ownPom[unit] = on and true or nil
-	T.auras[unit] = on and { { spellId = 401877, name = "Prayer of Mending", sourceUnit = "player", isFromPlayerOrPlayerPet = true } } or nil
+	syncAuraList(unit)
 	T.refreshContainers()
+	T.fire("UNIT_AURA", unit)
 end
-T.setOtherPom = function(unit, n) T.otherPom[unit] = n; T.refreshContainers() end
+T.setOtherPom = function(unit, n)
+	T.otherPom[unit] = n
+	syncAuraList(unit)
+	T.refreshContainers()
+	T.fire("UNIT_AURA", unit)
+end
 
 local function makeAuraContainer(name, parent, template)
 	local c = newFrame("AuraContainer", name, parent, template)

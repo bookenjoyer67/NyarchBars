@@ -31,6 +31,7 @@ local state = {
 	slotHost = nil,
 	placeholder = nil,
 	containers = {}, -- [unit] = own-PoM AuraContainer (display only)
+	observed = {}, -- [unit] = true once seen holding my PoM out of combat this session
 	tooltipOpen = false,
 	tooltipHolder = nil,
 	last = { summary = "not built yet" },
@@ -291,9 +292,11 @@ local function rebuild()
 
 	local units = ns.Frames.GetUnits()
 	local active = {}
+	for _, unit in ipairs(units) do active[unit] = true end
+	local holder = currentHolder()
+	if holder then state.observed[holder] = true end
 	for _, unit in ipairs(units) do
-		active[unit] = true
-		updateUnit(unit)
+		if state.observed[unit] then updateUnit(unit) end
 	end
 	local stale = {}
 	for unit in pairs(state.containers) do
@@ -302,7 +305,9 @@ local function rebuild()
 	for _, unit in ipairs(stale) do dropUnit(unit) end
 
 	syncHoverButton()
-	state.last.summary = ("Mirror display shown; single frame with %d unit aura slots; out-of-combat @mouseover/tooltip active while locked; hover the marked raid frame in combat"):format(#units)
+	local slotCount = 0
+	for _ in pairs(state.containers) do slotCount = slotCount + 1 end
+	state.last.summary = ("Mirror display shown; single frame with %d unit aura slots; out-of-combat @mouseover/tooltip active while locked; hover the marked raid frame in combat"):format(slotCount)
 	state.pending = false
 end
 
@@ -356,7 +361,7 @@ function M:Enable()
 		state.eventFrame = f
 		local events = {
 			"PLAYER_LOGIN", "PLAYER_ENTERING_WORLD", "GROUP_ROSTER_UPDATE", "PLAYER_REGEN_ENABLED",
-			"UI_SCALE_CHANGED", "DISPLAY_SIZE_CHANGED", "ENCOUNTER_END",
+			"UNIT_AURA", "UI_SCALE_CHANGED", "DISPLAY_SIZE_CHANGED", "ENCOUNTER_END",
 		}
 		for _, ev in ipairs(events) do pcall(f.RegisterEvent, f, ev) end
 		f:SetScript("OnEvent", function(_, event)

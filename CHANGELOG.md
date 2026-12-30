@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.6
+
+- Lazy per-unit PoM container creation: Raid Badges only creates a unit's own badge, gold outline and other-priest badge containers after that unit has actually been observed holding the relevant Prayer of Mending out of combat (and no other-priest containers exist when no other priest is in the group). The Mirror likewise creates a display container only for the current own-PoM holder or a unit already observed as a holder this session, keeping earlier holders available for in-combat holder switches. Idle raid members no longer carry eager containers; containers still persist while a unit stays in the group and are retired when it leaves.
+- Trade-off: frame/container creation still never happens in combat. A unit that has never been observed holding the PoM out of combat will start showing its badge (and Mirror display) only after combat ends, when the deferred refresh runs.
+
 ## 1.0.5
 
 - last one
