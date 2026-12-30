@@ -27,8 +27,6 @@ local state = {
 	-- Keyed by the target frame (a real unit button or a PoM Board cell), so a canonical unit can
 	-- carry overlays on every visible frame button it owns (e.g. player frame + raid self frame).
 	targets = {},    -- [target] = { unit, ownHost, otherHost, own, other, outlineHost, outline }
-	observedOwn = {}, -- [unit] = true once seen holding my PoM out of combat this session
-	observedOther = {}, -- [unit] = true once seen holding another priest's PoM out of combat this session
 	otherFilter = nil, -- nil = HELPful|!PLAYER; probe override for /pom othertest
 	otherProbeIdx = 0,
 	board = nil,
@@ -355,7 +353,7 @@ local function otherSlotCount()
 	end
 	-- One single-slot container per target shows the best matching other-priest PoM; stacking
 	-- would require AddAuraGroup, which preallocates ten fully built AuraButtons per target.
-	-- The /pom othertest probe keeps the slot count at one even if no other priest is present.
+	-- Keep a probe container available for /pom othertest even without another priest.
 	if n < 1 then n = state.otherFilter ~= nil and 1 or 0 end
 	if n < 1 then return 0 end
 	return 1
@@ -493,37 +491,12 @@ local function rebuild()
 	local showOthers = cfg.showOthers ~= false
 	local otherSlots = otherSlotCount()
 
-	-- Out-of-combat holder scans. Containers are created lazily for current holders only and
-	-- non-holders are retired below, so a long raid never accumulates containers for every unit
-	-- that has ever held a PoM. If the client refuses aura reads (restricted), keep the last known
-	-- holder set instead of falsely retiring live containers.
-	if showOwn then
-		local holder, reason = ns.Spells.FindOwnHolder(units)
-		if reason ~= "restricted" then
-			state.observedOwn = {}
-			if holder then state.observedOwn[holder] = true end
-		end
-	else
-		state.observedOwn = {}
-	end
-	if showOthers and otherSlots > 0 then
-		local holders, reason = ns.Spells.FindOtherHolders(units)
-		if reason ~= "restricted" then
-			state.observedOther = {}
-			if holders then
-				for unit in pairs(holders) do state.observedOther[unit] = true end
-			end
-		end
-	else
-		state.observedOther = {}
-	end
-
 	for _, t in ipairs(activeTargets) do
 		local target, unit, isCell = t.target, t.unit, t.isCell
 		local entry = ensureTarget(target, unit)
 
 		-- my PoM (priests only; no own-marker frames are created for other classes)
-		if showOwn and state.observedOwn[unit] then
+		if showOwn then
 			local ownHost = ensureHost(entry, "own")
 			positionHost(ownHost, target, "own", isCell)
 			updateContainer(entry, unit, "own", ownHost)
@@ -543,7 +516,7 @@ local function rebuild()
 
 		-- other priests' PoMs (every class can view them; skip all other-layer containers
 		-- when the group has no other priest, since no other-PoM aura can exist)
-		if showOthers and otherSlots > 0 and state.observedOther[unit] then
+		if showOthers and otherSlots > 0 then
 			local otherHost = ensureHost(entry, "other")
 			positionHost(otherHost, target, "other", isCell)
 			updateContainer(entry, unit, "other", otherHost, otherSlots)
@@ -559,16 +532,6 @@ local function rebuild()
 		if not activeSet[target] then staleTargets[#staleTargets + 1] = target end
 	end
 	for _, target in ipairs(staleTargets) do retireTarget(target) end
-
-	-- Retire hosts and drop target entries left empty after a non-holder prune.
-	local emptyTargets = {}
-	for _, t in ipairs(activeTargets) do
-		local entry = state.targets[t.target]
-		if entry and not entry.own and not entry.other and not entry.outline then
-			emptyTargets[#emptyTargets + 1] = t.target
-		end
-	end
-	for _, target in ipairs(emptyTargets) do retireTarget(target) end
 
 	-- Board cells are keyed by unit token. Drop cells for units that actually left the group so
 	-- their frames and containers are not retained for the rest of the session.
@@ -638,8 +601,6 @@ end
 function M:HardOff()
 	state.pendingOff = false
 	state.pending = false
-	state.observedOwn = {}
-	state.observedOther = {}
 	local targets = {}
 	for target in pairs(state.targets) do targets[#targets + 1] = target end
 	for _, target in ipairs(targets) do retireTarget(target) end
@@ -661,7 +622,7 @@ function M:Enable()
 		state.eventFrame = f
 		local events = {
 			"PLAYER_LOGIN", "PLAYER_ENTERING_WORLD", "GROUP_ROSTER_UPDATE", "PLAYER_REGEN_ENABLED",
-			"UNIT_AURA", "UI_SCALE_CHANGED", "DISPLAY_SIZE_CHANGED", "ENCOUNTER_END",
+			"UI_SCALE_CHANGED", "DISPLAY_SIZE_CHANGED", "ENCOUNTER_END",
 		}
 		for _, ev in ipairs(events) do pcall(f.RegisterEvent, f, ev) end
 		f:SetScript("OnEvent", function(_, event)

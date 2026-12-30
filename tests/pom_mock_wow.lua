@@ -61,26 +61,7 @@ end
 -- Frames
 ---------------------------------------------------------------------------
 local methods = {}
-local backdropMethods = {
-	SetBackdrop = function(self, backdrop) self.backdrop = backdrop end,
-	SetBackdropBorderColor = function(self, r, g, b, a) self.backdropBorderColor = { r = r, g = g, b = b, a = a or 1 } end,
-	SetBackdropColor = function(self, r, g, b, a) self.backdropColor = { r = r, g = g, b = b, a = a or 1 } end,
-}
-local function templateHasBackdrop(template)
-	if type(template) == "string" then
-		return template:find("BackdropTemplate", 1, true) ~= nil
-	elseif type(template) == "table" then
-		for _, name in ipairs(template) do
-			if type(name) == "string" and name:find("BackdropTemplate", 1, true) then return true end
-		end
-	end
-	return false
-end
 local frameMT = { __index = function(t, k)
-	if backdropMethods[k] then
-		if t.backdropCapable then return backdropMethods[k] end
-		return nil
-	end
 	if methods[k] then return methods[k] end
 	if type(k) == "string" and k:match("^%u") then return noop end
 	return nil
@@ -89,7 +70,6 @@ end }
 local function newFrame(kind, name, parent, template)
 	local f = {
 		kind = kind or "Frame", name = name, parent = parent, template = template,
-		backdropCapable = templateHasBackdrop(template),
 		shown = true, children = {}, attrs = {}, scripts = {}, hooks = {}, events = {}, points = {},
 		_alpha = 1, _scale = 1, width = 0, height = 0, level = nil, strata = "MEDIUM",
 		mouse = (kind == "Button"), mouseMotion = true, clicks = {}, clicksRegistered = false,
@@ -285,35 +265,12 @@ end
 T.refreshContainers = function()
 	for _, f in ipairs(T.frames) do refreshContainer(f) end
 end
-local function syncAuraList(unit)
-	local list = {}
-	local otherCount = T.otherPom[unit] or 0
-	for _ = 1, otherCount do
-		list[#list + 1] = {
-			spellId = 48110, name = "Prayer of Mending",
-			sourceUnit = "otherPriest", isFromPlayerOrPlayerPet = false,
-		}
-	end
-	if T.ownPom[unit] then
-		list[#list + 1] = {
-			spellId = 401877, name = "Prayer of Mending",
-			sourceUnit = "player", isFromPlayerOrPlayerPet = true,
-		}
-	end
-	T.auras[unit] = #list > 0 and list or nil
-end
 T.setOwnPom = function(unit, on)
 	T.ownPom[unit] = on and true or nil
-	syncAuraList(unit)
+	T.auras[unit] = on and { { spellId = 401877, name = "Prayer of Mending", sourceUnit = "player", isFromPlayerOrPlayerPet = true } } or nil
 	T.refreshContainers()
-	T.fire("UNIT_AURA", unit)
 end
-T.setOtherPom = function(unit, n)
-	T.otherPom[unit] = n
-	syncAuraList(unit)
-	T.refreshContainers()
-	T.fire("UNIT_AURA", unit)
-end
+T.setOtherPom = function(unit, n) T.otherPom[unit] = n; T.refreshContainers() end
 
 local function makeAuraContainer(name, parent, template)
 	local c = newFrame("AuraContainer", name, parent, template)
@@ -339,8 +296,7 @@ local function makeAuraContainer(name, parent, template)
 	function c:UpdateAllAuras() self.updated = (self.updated or 0) + 1; refreshContainer(self) end
 	function c:AddAuraSlot(key, filter, opts)
 		self.filter = filter
-		self.templateNames = opts.templateNames
-		local b = newFrame("Button", nil, self, opts.templateNames)
+		local b = newFrame("Button", nil, self)
 		b.shown = false
 		b.slotKey = key
 		b.mouse = true -- pessimistic: engine slot buttons may take the mouse unless disabled

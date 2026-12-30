@@ -31,7 +31,6 @@ local state = {
 	slotHost = nil,
 	placeholder = nil,
 	containers = {}, -- [unit] = own-PoM AuraContainer (display only)
-	observed = {}, -- [unit] = true once seen holding my PoM out of combat this session
 	tooltipOpen = false,
 	tooltipHolder = nil,
 	last = { summary = "not built yet" },
@@ -44,10 +43,7 @@ end
 local function ensureFrame()
 	if state.frame then return state.frame end
 	if ns.InCombat() then return nil end
-	local okFrame, frame = pcall(CreateFrame, "Frame", "PomAnchorMirror", UIParent, "BackdropTemplate")
-	if not okFrame or not frame then
-		frame = CreateFrame("Frame", "PomAnchorMirror", UIParent)
-	end
+	local frame = CreateFrame("Frame", "PomAnchorMirror", UIParent)
 	ns.MarkOwned(frame, "mirror")
 	frame:SetSize(FRAME_W, FRAME_H)
 	frame:SetFrameStrata("MEDIUM")
@@ -59,25 +55,20 @@ local function ensureFrame()
 	frame.bg:SetAllPoints(frame)
 	frame.bg:SetColorTexture(0.03, 0.035, 0.045, 0.72)
 
-	if O.SupportsBackdrop(frame) then
-		O.SetBackdropBorder(frame, 1, 0.72, 0.59, 0.25, 0.45)
-		frame.pomBackdrop = true
-	else
-		frame.edges = {}
-		for i = 1, 4 do
-			local tex = frame:CreateTexture(nil, "BORDER")
-			tex:SetColorTexture(0.72, 0.59, 0.25, 0.45)
-			frame.edges[i] = tex
-		end
-		local function edge(tex, point, relPoint, x, y, w, h)
-			tex:SetPoint(point, frame, relPoint, x, y)
-			tex:SetSize(w, h)
-		end
-		edge(frame.edges[1], "TOPLEFT", "TOPLEFT", 0, 0, FRAME_W, 1)
-		edge(frame.edges[2], "BOTTOMLEFT", "BOTTOMLEFT", 0, 0, FRAME_W, 1)
-		edge(frame.edges[3], "TOPLEFT", "TOPLEFT", 0, 0, 1, FRAME_H)
-		edge(frame.edges[4], "TOPRIGHT", "TOPRIGHT", 0, 0, 1, FRAME_H)
+	frame.edges = {}
+	for i = 1, 4 do
+		local tex = frame:CreateTexture(nil, "BORDER")
+		tex:SetColorTexture(0.72, 0.59, 0.25, 0.45)
+		frame.edges[i] = tex
 	end
+	local function edge(tex, point, relPoint, x, y, w, h)
+		tex:SetPoint(point, frame, relPoint, x, y)
+		tex:SetSize(w, h)
+	end
+	edge(frame.edges[1], "TOPLEFT", "TOPLEFT", 0, 0, FRAME_W, 1)
+	edge(frame.edges[2], "BOTTOMLEFT", "BOTTOMLEFT", 0, 0, FRAME_W, 1)
+	edge(frame.edges[3], "TOPLEFT", "TOPLEFT", 0, 0, 1, FRAME_H)
+	edge(frame.edges[4], "TOPRIGHT", "TOPRIGHT", 0, 0, 1, FRAME_H)
 
 	local handle = CreateFrame("Button", nil, frame)
 	ns.MarkOwned(handle, "mirrorHandle")
@@ -300,25 +291,18 @@ local function rebuild()
 
 	local units = ns.Frames.GetUnits()
 	local active = {}
-	for _, unit in ipairs(units) do active[unit] = true end
-	local holder, reason = currentHolder()
-	if reason ~= "restricted" then
-		state.observed = {}
-		if holder then state.observed[holder] = true end
-	end
 	for _, unit in ipairs(units) do
-		if state.observed[unit] then updateUnit(unit) end
+		active[unit] = true
+		updateUnit(unit)
 	end
 	local stale = {}
 	for unit in pairs(state.containers) do
-		if not active[unit] or not state.observed[unit] then stale[#stale + 1] = unit end
+		if not active[unit] then stale[#stale + 1] = unit end
 	end
 	for _, unit in ipairs(stale) do dropUnit(unit) end
 
 	syncHoverButton()
-	local slotCount = 0
-	for _ in pairs(state.containers) do slotCount = slotCount + 1 end
-	state.last.summary = ("Mirror display shown; single frame with %d unit aura slots; out-of-combat @mouseover/tooltip active while locked; hover the marked raid frame in combat"):format(slotCount)
+	state.last.summary = ("Mirror display shown; single frame with %d unit aura slots; out-of-combat @mouseover/tooltip active while locked; hover the marked raid frame in combat"):format(#units)
 	state.pending = false
 end
 
@@ -348,7 +332,6 @@ end
 function M:HardOff()
 	state.pendingOff = false
 	state.pending = false
-	state.observed = {}
 	local units = {}
 	for unit in pairs(state.containers) do units[#units + 1] = unit end
 	for _, unit in ipairs(units) do dropUnit(unit) end
@@ -373,7 +356,7 @@ function M:Enable()
 		state.eventFrame = f
 		local events = {
 			"PLAYER_LOGIN", "PLAYER_ENTERING_WORLD", "GROUP_ROSTER_UPDATE", "PLAYER_REGEN_ENABLED",
-			"UNIT_AURA", "UI_SCALE_CHANGED", "DISPLAY_SIZE_CHANGED", "ENCOUNTER_END",
+			"UI_SCALE_CHANGED", "DISPLAY_SIZE_CHANGED", "ENCOUNTER_END",
 		}
 		for _, ev in ipairs(events) do pcall(f.RegisterEvent, f, ev) end
 		f:SetScript("OnEvent", function(_, event)

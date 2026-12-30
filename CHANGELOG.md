@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.8
+
+- Reverted 1.0.6/1.0.7 lazy per-unit container creation, out-of-combat pruning and the backdrop-border rewrite. In-combat Prayer of Mending tracking requires the per-unit client AuraContainer frames to exist before combat starts (the client cannot create or retarget them in combat), so pruning non-holders broke PoM tracking in combat and the extra unit-aura refresh churn raised combat memory. Container creation is back to prebuilt per group unit as in 1.0.5.
+
 ## 1.0.7
 
 - Out-of-combat pruning now retires every PoM container that is no longer held by a current holder, keeping only the live holders' containers: with one own-PoM holder in a 40-man raid there are exactly 3 live AuraContainers (that holder's own badge, gold outline and Mirror); an other-priest PoM holder adds 1 other-priest container (4 live total), and there are still 0 other-priest containers when no other priest is in the group. When the holder changes out of combat the old holder's containers are hidden, disabled, unparented and dropped, and the new holder's 3 containers are created.
