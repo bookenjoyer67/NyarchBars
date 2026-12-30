@@ -66,6 +66,32 @@ local function setEdgeColor(edgeList, r, g, b, a)
 	end
 end
 
+local WHITE_EDGE = "Interface\\Buttons\\WHITE8X8"
+
+local function supportsBackdrop(frame)
+	return frame ~= nil
+		and type(frame.SetBackdrop) == "function"
+		and type(frame.SetBackdropBorderColor) == "function"
+end
+
+-- Border-only backdrop using the client's white edge texture. Returns false when the frame was
+-- created without BackdropTemplate so callers can keep the texture-edge fallback on old clients.
+local function setBackdropBorder(frame, edgeSize, r, g, b, a)
+	if not supportsBackdrop(frame) then return false end
+	local ok = pcall(frame.SetBackdrop, frame, {
+		edgeFile = WHITE_EDGE,
+		edgeSize = edgeSize,
+		insets = { left = 0, right = 0, top = 0, bottom = 0 },
+	})
+	if not ok then return false end
+	pcall(frame.SetBackdropBorderColor, frame, r, g, b, a or 1)
+	return true
+end
+
+O.WHITE_EDGE = WHITE_EDGE
+O.SupportsBackdrop = supportsBackdrop
+O.SetBackdropBorder = setBackdropBorder
+
 local function placeSlot(parent, button, x, y, w, h)
 	button:ClearAllPoints()
 	button:SetPoint("TOPLEFT", parent, "TOPLEFT", x, y)
@@ -110,9 +136,13 @@ function O.BuildBadge(container, b, idx, opts)
 	b.pomBg = b:CreateTexture(nil, "BACKGROUND")
 	b.pomBg:SetAllPoints(b)
 	b.pomBg:SetColorTexture(bg[1], bg[2], bg[3], bg[4])
-	b.pomEdges = edges(b, "BORDER")
 	b.pomAccent = { accent[1], accent[2], accent[3] }
-	setEdgeColor(b.pomEdges, accent[1], accent[2], accent[3], 1)
+	if setBackdropBorder(b, 1, accent[1], accent[2], accent[3], 1) then
+		b.pomBackdrop = true
+	else
+		b.pomEdges = edges(b, "BORDER")
+		setEdgeColor(b.pomEdges, accent[1], accent[2], accent[3], 1)
+	end
 
 	local icon = b:CreateTexture(nil, "ARTWORK")
 	icon:SetPoint("TOPLEFT", b, "TOPLEFT", 2, -2)
@@ -134,7 +164,11 @@ function O.BuildBadge(container, b, idx, opts)
 
 	function b.pomSetAccent(r, g, bl)
 		b.pomAccent = { r, g, bl }
-		setEdgeColor(b.pomEdges, r, g, bl, 1)
+		if b.pomBackdrop then
+			pcall(b.SetBackdropBorderColor, b, r, g, bl, 1)
+		else
+			setEdgeColor(b.pomEdges, r, g, bl, 1)
+		end
 	end
 end
 
@@ -165,8 +199,12 @@ function O.BuildMirror(container, b, idx, opts)
 	b.pomBg = b:CreateTexture(nil, "BACKGROUND")
 	b.pomBg:SetAllPoints(b)
 	b.pomBg:SetColorTexture(O.MIRROR_BG[1], O.MIRROR_BG[2], O.MIRROR_BG[3], O.MIRROR_BG[4])
-	b.pomEdges = edges(b, "BORDER")
-	setEdgeColor(b.pomEdges, O.OWN_ACCENT[1], O.OWN_ACCENT[2], O.OWN_ACCENT[3], 1)
+	if setBackdropBorder(b, 1, O.OWN_ACCENT[1], O.OWN_ACCENT[2], O.OWN_ACCENT[3], 1) then
+		b.pomBackdrop = true
+	else
+		b.pomEdges = edges(b, "BORDER")
+		setEdgeColor(b.pomEdges, O.OWN_ACCENT[1], O.OWN_ACCENT[2], O.OWN_ACCENT[3], 1)
+	end
 
 	local icon = b:CreateTexture(nil, "ARTWORK")
 	icon:SetPoint("TOPLEFT", b, "TOPLEFT", 4, -3)
@@ -317,9 +355,28 @@ function O.BuildOutline(container, b, idx, opts)
 	O.MoveOff(b)
 	if b.SetAllPoints then pcall(b.SetAllPoints, b, container) end
 	local r, g, bl = O.OWN_ACCENT[1], O.OWN_ACCENT[2], O.OWN_ACCENT[3]
-	-- Outer soft glow band and crisp inner 2px border, both drawn from edge textures.
-	b.pomGlow = outlineEdges(b, "BACKGROUND", 5, r, g, bl, 0.24, 2)
-	b.pomEdges = outlineEdges(b, "OVERLAY", 2, r, g, bl, 1, 0)
+	-- Outer soft glow band and crisp inner 2px border. Prefer frame backdrops (no extra texture
+	-- regions); fall back to the old edge textures if the AuraButton lacks BackdropTemplate.
+	if setBackdropBorder(b, 2, r, g, bl, 1) then
+		b.pomBackdrop = true
+	else
+		b.pomEdges = outlineEdges(b, "OVERLAY", 2, r, g, bl, 1, 0)
+	end
+	local glowFrame
+	if supportsBackdrop(b) then
+		local okG, f = pcall(CreateFrame, "Frame", nil, b, "BackdropTemplate")
+		if okG and f and supportsBackdrop(f) then
+			f:SetPoint("TOPLEFT", b, "TOPLEFT", -2, 2)
+			f:SetPoint("BOTTOMRIGHT", b, "BOTTOMRIGHT", 2, -2)
+			if setBackdropBorder(f, 5, r, g, bl, 0.24) then
+				glowFrame = f
+				b.pomGlowFrame = f
+			end
+		end
+	end
+	if not glowFrame then
+		b.pomGlow = outlineEdges(b, "BACKGROUND", 5, r, g, bl, 0.24, 2)
+	end
 
 	local startOn = opts.sparkle ~= false
 	local fw = tonumber(opts.width) or 0
@@ -424,13 +481,21 @@ function O.NewContainer(opts)
 		local key = "pom1"
 		c.pomSlotKeys[1] = key
 		c.pomMode = "slots"
-		c:AddAuraSlot(key, opts.filter, {
+		local slotOpts = {
 			initializeFrame = initSlot,
 			candidateFilters = ns.Spells.Candidates(),
 			sortMethod = sortMethod,
 			sortDirection = sortDirection,
-			templateNames = opts.templateNames,
-		})
+			templateNames = opts.templateNames or "BackdropTemplate",
+		}
+		local added, addErr = pcall(c.AddAuraSlot, c, key, opts.filter, slotOpts)
+		if not added and not opts.templateNames then
+			-- Client's AuraButton may not provide BackdropTemplate; retry plain and let the
+			-- slot builders keep their texture-edge fallback.
+			slotOpts.templateNames = nil
+			added, addErr = pcall(c.AddAuraSlot, c, key, opts.filter, slotOpts)
+		end
+		if not added then error(addErr) end
 	end)
 	if not setupOK then
 		pcall(function() if c.SetEnabled then c:SetEnabled(false) end; c:Hide() end)

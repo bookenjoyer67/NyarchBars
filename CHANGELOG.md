@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.7
+
+- Out-of-combat pruning now retires every PoM container that is no longer held by a current holder, keeping only the live holders' containers: with one own-PoM holder in a 40-man raid there are exactly 3 live AuraContainers (that holder's own badge, gold outline and Mirror); an other-priest PoM holder adds 1 other-priest container (4 live total), and there are still 0 other-priest containers when no other priest is in the group. When the holder changes out of combat the old holder's containers are hidden, disabled, unparented and dropped, and the new holder's 3 containers are created.
+- Combat safety is unchanged: a refresh while `InCombatLockdown()` is true neither creates nor retires containers; the pending refresh runs after `PLAYER_REGEN_ENABLED` and applies the prune then. Leaving the group still retires that unit's containers, and the Mirror uses the same holder-only pruning.
+- Badge, outline and Mirror borders now use `BackdropTemplate` borders with the client's white `Interface\Buttons\WHITE8X8` edge texture (with the old edge-texture fallback kept if the client's AuraButton does not provide `BackdropTemplate`). A single badge slot drops from 8 to 4 created regions (background, icon, cooldown, count); a single outline slot drops from 8 border edge textures to two backdrop borders (1 extra glow frame, <=4 non-sparkle regions), keeping the same colours, alphas, accent recolouring, soft glow band, crisp border and sparkles.
+
 ## 1.0.6
 
 - Lazy per-unit PoM container creation: Raid Badges only creates a unit's own badge, gold outline and other-priest badge containers after that unit has actually been observed holding the relevant Prayer of Mending out of combat (and no other-priest containers exist when no other priest is in the group). The Mirror likewise creates a display container only for the current own-PoM holder or a unit already observed as a holder this session, keeping earlier holders available for in-combat holder switches. Idle raid members no longer carry eager containers; containers still persist while a unit stays in the group and are retired when it leaves.

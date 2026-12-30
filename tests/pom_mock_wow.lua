@@ -61,7 +61,26 @@ end
 -- Frames
 ---------------------------------------------------------------------------
 local methods = {}
+local backdropMethods = {
+	SetBackdrop = function(self, backdrop) self.backdrop = backdrop end,
+	SetBackdropBorderColor = function(self, r, g, b, a) self.backdropBorderColor = { r = r, g = g, b = b, a = a or 1 } end,
+	SetBackdropColor = function(self, r, g, b, a) self.backdropColor = { r = r, g = g, b = b, a = a or 1 } end,
+}
+local function templateHasBackdrop(template)
+	if type(template) == "string" then
+		return template:find("BackdropTemplate", 1, true) ~= nil
+	elseif type(template) == "table" then
+		for _, name in ipairs(template) do
+			if type(name) == "string" and name:find("BackdropTemplate", 1, true) then return true end
+		end
+	end
+	return false
+end
 local frameMT = { __index = function(t, k)
+	if backdropMethods[k] then
+		if t.backdropCapable then return backdropMethods[k] end
+		return nil
+	end
 	if methods[k] then return methods[k] end
 	if type(k) == "string" and k:match("^%u") then return noop end
 	return nil
@@ -70,6 +89,7 @@ end }
 local function newFrame(kind, name, parent, template)
 	local f = {
 		kind = kind or "Frame", name = name, parent = parent, template = template,
+		backdropCapable = templateHasBackdrop(template),
 		shown = true, children = {}, attrs = {}, scripts = {}, hooks = {}, events = {}, points = {},
 		_alpha = 1, _scale = 1, width = 0, height = 0, level = nil, strata = "MEDIUM",
 		mouse = (kind == "Button"), mouseMotion = true, clicks = {}, clicksRegistered = false,
@@ -319,7 +339,8 @@ local function makeAuraContainer(name, parent, template)
 	function c:UpdateAllAuras() self.updated = (self.updated or 0) + 1; refreshContainer(self) end
 	function c:AddAuraSlot(key, filter, opts)
 		self.filter = filter
-		local b = newFrame("Button", nil, self)
+		self.templateNames = opts.templateNames
+		local b = newFrame("Button", nil, self, opts.templateNames)
 		b.shown = false
 		b.slotKey = key
 		b.mouse = true -- pessimistic: engine slot buttons may take the mouse unless disabled

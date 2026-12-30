@@ -493,17 +493,29 @@ local function rebuild()
 	local showOthers = cfg.showOthers ~= false
 	local otherSlots = otherSlotCount()
 
-	-- Remember who has actually held a PoM when observed out of combat. Containers are only
-	-- allocated for these units, so an idle raid does not carry three containers per unit.
+	-- Out-of-combat holder scans. Containers are created lazily for current holders only and
+	-- non-holders are retired below, so a long raid never accumulates containers for every unit
+	-- that has ever held a PoM. If the client refuses aura reads (restricted), keep the last known
+	-- holder set instead of falsely retiring live containers.
 	if showOwn then
-		local holder = ns.Spells.FindOwnHolder(units)
-		if holder then state.observedOwn[holder] = true end
+		local holder, reason = ns.Spells.FindOwnHolder(units)
+		if reason ~= "restricted" then
+			state.observedOwn = {}
+			if holder then state.observedOwn[holder] = true end
+		end
+	else
+		state.observedOwn = {}
 	end
 	if showOthers and otherSlots > 0 then
-		local holders = ns.Spells.FindOtherHolders(units)
-		if holders then
-			for unit in pairs(holders) do state.observedOther[unit] = true end
+		local holders, reason = ns.Spells.FindOtherHolders(units)
+		if reason ~= "restricted" then
+			state.observedOther = {}
+			if holders then
+				for unit in pairs(holders) do state.observedOther[unit] = true end
+			end
 		end
+	else
+		state.observedOther = {}
 	end
 
 	for _, t in ipairs(activeTargets) do
@@ -547,6 +559,16 @@ local function rebuild()
 		if not activeSet[target] then staleTargets[#staleTargets + 1] = target end
 	end
 	for _, target in ipairs(staleTargets) do retireTarget(target) end
+
+	-- Retire hosts and drop target entries left empty after a non-holder prune.
+	local emptyTargets = {}
+	for _, t in ipairs(activeTargets) do
+		local entry = state.targets[t.target]
+		if entry and not entry.own and not entry.other and not entry.outline then
+			emptyTargets[#emptyTargets + 1] = t.target
+		end
+	end
+	for _, target in ipairs(emptyTargets) do retireTarget(target) end
 
 	-- Board cells are keyed by unit token. Drop cells for units that actually left the group so
 	-- their frames and containers are not retained for the rest of the session.
@@ -616,6 +638,8 @@ end
 function M:HardOff()
 	state.pendingOff = false
 	state.pending = false
+	state.observedOwn = {}
+	state.observedOther = {}
 	local targets = {}
 	for target in pairs(state.targets) do targets[#targets + 1] = target end
 	for _, target in ipairs(targets) do retireTarget(target) end
